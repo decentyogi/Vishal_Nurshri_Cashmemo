@@ -35,8 +35,7 @@ jobs:
         run: |
           set -o pipefail
           if ! gradle :app:testDebugUnitTest :app:assembleDebug :app:processReleaseGoogleServices --no-daemon --stacktrace 2>&1 | tee gradle-build.log; then
-            ERR_SUMMARY=$(grep -nE "e: |FAILURE:|What went wrong:|Execution failed|FAILED|Caused by:|> " gradle-build.log | head -n 25 | tr '\n' ' ')
-            echo "::error::${ERR_SUMMARY}"
+            python3 -c "s=open('gradle-build.log',errors='replace').read(); errs=[l for l in s.splitlines() if l.startswith('e: ') or 'FAILURE:' in l or 'What went wrong:' in l or 'Execution failed' in l or 'FAILED' in l or 'Caused by:' in l]; idx=s.find('FAILURE:'); ctx=s[max(0,idx-1500):idx+700].splitlines() if idx!=-1 else s.splitlines()[-35:]; lines=(errs[:12]+['---']+ctx)[:40]; print('::error::'+' || '.join(lines))"
             {
               echo "### Gradle Failure Tail"
               echo '```'

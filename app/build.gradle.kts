@@ -118,6 +118,9 @@ dependencies {
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-auth")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+    // Firestore/gRPC pulls guava-android at runtime only (upgrading listenablefuture to empty stub);
+    // expose the same guava artifact on compile classpath so CameraX ListenableFuture compiles cleanly.
+    implementation("com.google.guava:guava:32.1.3-android")
 
     // Retrofit & OkHttp (Cashmemo_AI_Web Backend API Integration)
     implementation("com.squareup.retrofit2:retrofit:2.11.0")

@@ -17,6 +17,7 @@ import com.vishalnursery.cashmemo.domain.model.OrderStatus
 import com.vishalnursery.cashmemo.domain.model.PaymentAllocation
 import com.vishalnursery.cashmemo.domain.model.PlantRate
 import com.vishalnursery.cashmemo.domain.model.round2
+import com.vishalnursery.cashmemo.domain.sync.CentralSyncHooks
 import com.vishalnursery.cashmemo.domain.util.CustomerLedgerCalculator
 import com.vishalnursery.cashmemo.domain.util.CustomerMatcher
 import com.vishalnursery.cashmemo.domain.util.PaymentAllocator
@@ -50,7 +51,8 @@ data class PlantRateImportSummary(
 class CashmemoRepository(
     private val database: CashmemoDatabase,
     private val settingsDataStore: SettingsDataStore,
-    private val context: Context
+    private val context: Context,
+    private val syncHooks: CentralSyncHooks? = null
 ) {
     private val memoDao = database.memoDao()
     private val customerDao = database.customerDao()
@@ -91,6 +93,7 @@ class CashmemoRepository(
     suspend fun saveSettings(settings: BusinessSettings): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             settingsDataStore.saveSettings(settings)
+            syncHooks?.onShopSettingsSaved(settings, System.currentTimeMillis())
             val api = if (settings.autoSyncEnabled) {
                 DynamicBaseUrlClient.getService(settings.serverBaseUrl)
             } else null
@@ -105,6 +108,7 @@ class CashmemoRepository(
         runCatching {
             val now = System.currentTimeMillis()
             if (memo.isOrder) {
+                val previousOrder = memoDao.getMemoById(memo.id)?.toDomain()
                 val cleanOrder = memo.copy(
                     memoType = MemoType.ORDER,
                     previousDues = 0.0,
@@ -112,6 +116,12 @@ class CashmemoRepository(
                 )
                 memoDao.upsertMemoWithItems(cleanOrder.toEntity(), cleanOrder.toItemEntities())
                 settingsDataStore.incrementNextOrderIfNeeded(cleanOrder.memoNumber)
+                syncHooks?.onBillSaved(
+                    memo = cleanOrder,
+                    isNewBill = previousOrder == null,
+                    numberChanged = previousOrder != null && previousOrder.memoNumber != cleanOrder.memoNumber,
+                    timestamp = now
+                )
                 return@runCatching cleanOrder
             }
 
@@ -129,6 +139,7 @@ class CashmemoRepository(
             memoDao.upsertMemoWithItems(cleanMemo.toEntity(), cleanMemo.toItemEntities())
             settingsDataStore.incrementNextMemoIfNeeded(cleanMemo.memoNumber)
 
+            var updatedLinkedOrder: CashMemo? = null
             if (!linkedOrderId.isNullOrBlank()) {
                 val orderEntity = memoDao.getMemoById(linkedOrderId)?.memo
                 if (orderEntity != null && orderEntity.memoType == MemoType.ORDER.wireValue) {
@@ -139,7 +150,23 @@ class CashmemoRepository(
                             updatedAt = now
                         )
                     )
+                    updatedLinkedOrder = memoDao.getMemoById(linkedOrderId)?.toDomain()
                 }
+            }
+
+            syncHooks?.onBillSaved(
+                memo = cleanMemo,
+                isNewBill = previousVersion == null,
+                numberChanged = previousVersion != null && previousVersion.memoNumber != cleanMemo.memoNumber,
+                timestamp = now
+            )
+            updatedLinkedOrder?.let { ord ->
+                syncHooks?.onBillSaved(
+                    memo = ord,
+                    isNewBill = false,
+                    numberChanged = false,
+                    timestamp = now
+                )
             }
 
             reconcileCustomerFromMemos(cleanMemo.customerName, cleanMemo.customerMobile, cleanMemo.customerAddress)
@@ -166,25 +193,37 @@ class CashmemoRepository(
 
     suspend fun updateOrderStatus(orderId: String, status: OrderStatus): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val now = System.currentTimeMillis()
             val entity = memoDao.getMemoById(orderId)?.memo ?: error("Order not found")
             val updated = entity.copy(
                 orderStatus = status.wireValue,
                 linkedMemoId = if (status == OrderStatus.PENDING) "" else entity.linkedMemoId,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = now
             )
             memoDao.insertMemo(updated)
+            memoDao.getMemoById(orderId)?.toDomain()?.let { ord ->
+                syncHooks?.onBillSaved(
+                    memo = ord,
+                    isNewBill = false,
+                    numberChanged = false,
+                    timestamp = now
+                )
+            }
+            Unit
         }
     }
 
     suspend fun deleteMemo(id: String) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
         val existingMemo = memoDao.getMemoById(id)?.toDomain()
         if (existingMemo != null && existingMemo.isOrder) {
             memoDao.deleteMemoById(id)
+            syncHooks?.onBillDeleted(id, now)
             return@withContext
         }
         val linkedOrders = memoDao.getOrdersByLinkedMemoId(id)
+        val revertedOrderIds = mutableListOf<String>()
         if (linkedOrders.isNotEmpty()) {
-            val now = System.currentTimeMillis()
             for (ord in linkedOrders) {
                 memoDao.insertMemo(
                     ord.memo.copy(
@@ -193,10 +232,22 @@ class CashmemoRepository(
                         updatedAt = now
                     )
                 )
+                revertedOrderIds += ord.memo.id
             }
         }
         paymentDao.deleteAllocationsForMemo(id)
         memoDao.deleteMemoById(id)
+        revertedOrderIds.forEach { ordId ->
+            memoDao.getMemoById(ordId)?.toDomain()?.let { ord ->
+                syncHooks?.onBillSaved(
+                    memo = ord,
+                    isNewBill = false,
+                    numberChanged = false,
+                    timestamp = now
+                )
+            }
+        }
+        syncHooks?.onBillDeleted(id, now)
         if (existingMemo != null) {
             reconcileCustomerFromMemos(existingMemo.customerName, existingMemo.customerMobile, existingMemo.customerAddress)
         }
@@ -208,6 +259,7 @@ class CashmemoRepository(
 
     suspend fun saveCustomer(customer: CustomerProfile) = withContext(Dispatchers.IO) {
         customerDao.upsertCustomer(customer.toEntity())
+        syncHooks?.onCustomerSaved(customer.id, System.currentTimeMillis())
         val settings = settingsDataStore.getSettingsOnce()
         if (settings.autoSyncEnabled && settings.serverBaseUrl.isNotBlank()) {
             runCatching { DynamicBaseUrlClient.getService(settings.serverBaseUrl)?.saveCustomer(customer.toDto()) }
@@ -264,6 +316,7 @@ class CashmemoRepository(
             )
             paymentDao.upsertPaymentWithAllocations(payment.toEntity(), payment.toAllocationEntities())
             reconcileMatchedCustomer(customer, customer.name, customer.phoneNumber, customer.address)
+            syncHooks?.onPaymentSaved(payment.id, now)
 
             val settings = settingsDataStore.getSettingsOnce()
             if (settings.autoSyncEnabled && settings.serverBaseUrl.isNotBlank()) {
@@ -280,6 +333,7 @@ class CashmemoRepository(
         runCatching {
             val existing = paymentDao.getPaymentById(paymentId)?.toDomain() ?: return@runCatching
             paymentDao.deletePaymentById(paymentId)
+            syncHooks?.onPaymentDeleted(paymentId, System.currentTimeMillis())
             val allCustomers = customerDao.getAllCustomersOnce().map { it.toDomain() }
             val matched = allCustomers.firstOrNull { it.id == existing.customerId }
                 ?: CustomerMatcher.findMatch(allCustomers, existing.customerName, existing.customerMobile)
@@ -300,6 +354,7 @@ class CashmemoRepository(
 
     suspend fun deleteCustomer(id: String) = withContext(Dispatchers.IO) {
         customerDao.deleteCustomerById(id)
+        syncHooks?.onCustomerDeleted(id, System.currentTimeMillis())
         val settings = settingsDataStore.getSettingsOnce()
         if (settings.autoSyncEnabled && settings.serverBaseUrl.isNotBlank()) {
             runCatching { DynamicBaseUrlClient.getService(settings.serverBaseUrl)?.deleteCustomer(id) }
@@ -309,6 +364,7 @@ class CashmemoRepository(
     suspend fun savePlantRate(rate: PlantRate) = withContext(Dispatchers.IO) {
         val cleanRate = rate.copy(updatedAt = System.currentTimeMillis())
         rateDao.upsertRate(cleanRate.toEntity())
+        syncHooks?.onPlantRateSaved(cleanRate.id, cleanRate.updatedAt)
         val settings = settingsDataStore.getSettingsOnce()
         if (settings.autoSyncEnabled && settings.serverBaseUrl.isNotBlank()) {
             runCatching { DynamicBaseUrlClient.getService(settings.serverBaseUrl)?.saveRate(cleanRate.toDto()) }
@@ -317,6 +373,7 @@ class CashmemoRepository(
 
     suspend fun deletePlantRate(id: String) = withContext(Dispatchers.IO) {
         rateDao.deleteRateById(id)
+        syncHooks?.onPlantRateDeleted(id, System.currentTimeMillis())
         val settings = settingsDataStore.getSettingsOnce()
         if (settings.autoSyncEnabled && settings.serverBaseUrl.isNotBlank()) {
             runCatching { DynamicBaseUrlClient.getService(settings.serverBaseUrl)?.deleteRate(id) }
@@ -351,11 +408,17 @@ class CashmemoRepository(
             var updated = 0
             var unchanged = 0
 
+            val savedIds = mutableListOf<String>()
+            val deletedIds = mutableListOf<String>()
+
             when (policy) {
                 PlantRateImportPolicy.REPLACE_ALL -> {
                     rateDao.deleteAllRates()
                     val entities = rows.map { it.copy(updatedAt = now).toEntity() }
                     rateDao.upsertAll(entities)
+                    val newIds = entities.mapTo(hashSetOf()) { it.id }
+                    existing.filter { it.id !in newIds }.forEach { deletedIds += it.id }
+                    entities.forEach { savedIds += it.id }
                     added = entities.size
                 }
                 PlantRateImportPolicy.ADD_NEW_AND_UPDATE_EXISTING -> {
@@ -374,10 +437,13 @@ class CashmemoRepository(
                                     updatedAt = now
                                 )
                                 rateDao.upsertRate(updatedRate.toEntity())
+                                savedIds += updatedRate.id
                                 updated++
                             }
                         } else {
-                            rateDao.upsertRate(row.copy(updatedAt = now).toEntity())
+                            val addedRate = row.copy(updatedAt = now)
+                            rateDao.upsertRate(addedRate.toEntity())
+                            savedIds += addedRate.id
                             added++
                         }
                     }
@@ -386,7 +452,9 @@ class CashmemoRepository(
                     for (row in rows) {
                         val match = existing.firstOrNull { PlantNameMatcher.matches(it.name, row.name) }
                         if (match == null) {
-                            rateDao.upsertRate(row.copy(updatedAt = now).toEntity())
+                            val addedRate = row.copy(updatedAt = now)
+                            rateDao.upsertRate(addedRate.toEntity())
+                            savedIds += addedRate.id
                             added++
                         } else {
                             unchanged++
@@ -394,6 +462,8 @@ class CashmemoRepository(
                     }
                 }
             }
+            deletedIds.forEach { id -> syncHooks?.onPlantRateDeleted(id, now) }
+            savedIds.forEach { id -> syncHooks?.onPlantRateSaved(id, now) }
             PlantRateImportSummary(added, updated, unchanged)
         }
     }
@@ -466,6 +536,25 @@ class CashmemoRepository(
             if (importedTodos.isNotEmpty()) {
                 todoDao.upsertAll(importedTodos)
             }
+            if (syncHooks?.isEnabledSync() == true) {
+                val now = System.currentTimeMillis()
+                payload.settings?.let {
+                    syncHooks.onShopSettingsSaved(settingsDataStore.getSettingsOnce(), now)
+                }
+                importedMemos.forEach { memo ->
+                    syncHooks.onBillSaved(
+                        memo = memo,
+                        isNewBill = true,
+                        numberChanged = false,
+                        timestamp = now
+                    )
+                }
+                importedCustomers.forEach { customer -> syncHooks.onCustomerSaved(customer.id, now) }
+                importedRates.forEach { rate -> syncHooks.onPlantRateSaved(rate.id, now) }
+                importedPayments.forEach { payment -> syncHooks.onPaymentSaved(payment.id, now) }
+                importedNotes.forEach { note -> syncHooks.onNoteSaved(note.id, now) }
+                importedTodos.forEach { todo -> syncHooks.onTodoSaved(todo.id, now) }
+            }
             "Imported ${importedMemos.size} memos, ${importedCustomers.size} customers, ${importedRates.size} rates, ${importedPayments.size} payments, ${importedNotes.size} notes, ${importedTodos.size} tasks"
         }
     }
@@ -534,6 +623,7 @@ class CashmemoRepository(
         reconcileCustomerFromMemos(newCustomer.name, newCustomer.phoneNumber, newCustomer.address)
 
         val finalProfile = customerDao.getCustomerById(newCustomer.id)?.toDomain() ?: newCustomer
+        syncHooks?.onCustomerSaved(finalProfile.id, System.currentTimeMillis())
 
         val settings = settingsDataStore.getSettingsOnce()
         if (settings.autoSyncEnabled && settings.serverBaseUrl.isNotBlank()) {

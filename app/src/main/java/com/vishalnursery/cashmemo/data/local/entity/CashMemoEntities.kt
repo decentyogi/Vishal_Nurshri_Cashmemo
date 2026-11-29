@@ -164,3 +164,36 @@ data class TodoEntity(
     val createdAt: Long,
     val updatedAt: Long
 )
+
+@Entity(
+    tableName = "sync_outbox",
+    indices = [Index(value = ["entityType", "entityId"])]
+)
+data class SyncOutboxEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val entityType: String,
+    val entityId: String,
+    val op: String, // UPSERT | DELETE | CLAIM
+    val createdAt: Long,
+    val attempts: Int = 0,
+    val lastError: String = ""
+)
+
+@Entity(
+    tableName = "sync_meta",
+    primaryKeys = ["entityType", "entityId"],
+    indices = [
+        Index(value = ["numberState"]),
+        Index(value = ["pending"])
+    ]
+)
+data class SyncMetaEntity(
+    val entityType: String,
+    val entityId: String,
+    val localUpdatedAt: Long,
+    val serverUpdatedAt: Long,
+    val deleted: Boolean,
+    val pending: Boolean,
+    val numberState: String, // CONFIRMED | PROVISIONAL | CONFLICT
+    val claimOwner: String = ""
+)

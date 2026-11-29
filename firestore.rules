@@ -1,0 +1,65 @@
+// Reference copy of the Firestore security rules.
+// Paste the live rules directly in Firebase Console -> Firestore Database -> Rules,
+// replacing 'owner@example.com' with your authorized shop device Google account emails.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthorizedShopUser() {
+      return request.auth != null &&
+        request.auth.token.email != null &&
+        request.auth.token.email in ['owner@example.com'];
+    }
+
+    // Soft-deleted entity collections (deletes use deleted = true tombstones, never physical delete).
+    match /bills/{billId} {
+      allow read, create, update: if isAuthorizedShopUser();
+      allow delete: if false;
+    }
+
+    match /customers/{customerId} {
+      allow read, create, update: if isAuthorizedShopUser();
+      allow delete: if false;
+    }
+
+    match /plantRates/{rateId} {
+      allow read, create, update: if isAuthorizedShopUser();
+      allow delete: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow read, create, update: if isAuthorizedShopUser();
+      allow delete: if false;
+    }
+
+    match /notes/{noteId} {
+      allow read, create, update: if isAuthorizedShopUser();
+      allow delete: if false;
+    }
+
+    match /todos/{todoId} {
+      allow read, create, update: if isAuthorizedShopUser();
+      allow delete: if false;
+    }
+
+    match /settings/{settingId} {
+      allow read, create, update: if isAuthorizedShopUser();
+      allow delete: if false;
+    }
+
+    match /meta/{metaId} {
+      allow read, create, update: if isAuthorizedShopUser();
+      allow delete: if false;
+    }
+
+    // Claim documents lock each assigned cash memo or order number permanently so
+    // two phones can never steal an already-issued number; claims are never deleted.
+    match /claims/{claimId} {
+      allow read: if isAuthorizedShopUser();
+      allow create: if isAuthorizedShopUser();
+      allow update: if isAuthorizedShopUser() &&
+        resource.data.billId == request.resource.data.billId;
+      allow delete: if false;
+    }
+  }
+}

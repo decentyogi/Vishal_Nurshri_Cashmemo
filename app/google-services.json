@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "100370988395",
+    "project_id": "vishal-nursery-cashmemo",
+    "storage_bucket": "vishal-nursery-cashmemo.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:100370988395:android:9c82decfc4da198ebd202e",
+        "android_client_info": {
+          "package_name": "com.vishalnursery.cashmemo"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAYpm2uJ2g90beVCUd3ElhSs3s-C1otE6I"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:100370988395:android:677e471fabf250d4bd202e",
+        "android_client_info": {
+          "package_name": "com.vishalnursery.cashmemo.dev"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAYpm2uJ2g90beVCUd3ElhSs3s-C1otE6I"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

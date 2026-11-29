@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
+    id("com.google.gms.google-services")
 }
 
 // Dynamic version injection from GitHub Actions environment variables for seamless in-place updates
@@ -111,6 +112,12 @@ dependencies {
 
     // Jetpack DataStore (Business Settings & Sync Preferences)
     implementation("androidx.datastore:datastore-preferences:1.1.2")
+
+    // Firebase (Optional Central Sync Engine: Firestore + Auth + Coroutines Task.await)
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-firestore")
+    implementation("com.google.firebase:firebase-auth")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
 
     // Retrofit & OkHttp (Cashmemo_AI_Web Backend API Integration)
     implementation("com.squareup.retrofit2:retrofit:2.11.0")

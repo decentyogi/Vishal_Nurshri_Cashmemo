@@ -6,6 +6,10 @@
 -keep class com.vishalnursery.cashmemo.data.remote.dto.** { *; }
 -keep class com.vishalnursery.cashmemo.data.ocr.** { *; }
 -keep class com.vishalnursery.cashmemo.domain.model.** { *; }
+-keep class com.vishalnursery.cashmemo.domain.sync.** { *; }
+-keep class com.vishalnursery.cashmemo.data.sync.** { *; }
+-dontwarn io.grpc.**
+-keep class io.grpc.** { *; }
 
 # Retrofit
 -keepclassmembers,allowshrinking,allowobfuscation interface * {

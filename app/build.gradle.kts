@@ -114,7 +114,7 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.2")
 
     // Firebase (Optional Central Sync Engine: Firestore + Auth + Coroutines Task.await)
-    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation(platform("com.google.firebase:firebase-bom:34.12.0"))
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-auth")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")

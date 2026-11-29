@@ -63,6 +63,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,10 +85,17 @@ import com.vishalnursery.cashmemo.domain.model.OrderFilter
 import com.vishalnursery.cashmemo.domain.model.OrderStats
 import com.vishalnursery.cashmemo.domain.model.OrderStatus
 import com.vishalnursery.cashmemo.domain.model.round2
+import com.vishalnursery.cashmemo.domain.sync.BillSyncBadge
+import com.vishalnursery.cashmemo.domain.sync.ConflictBillInfo
+import com.vishalnursery.cashmemo.domain.sync.NumberSeries
+import com.vishalnursery.cashmemo.domain.sync.NumberState
 import com.vishalnursery.cashmemo.domain.util.DateUtils
 import com.vishalnursery.cashmemo.domain.util.IndianCurrencyFormatter
+import com.vishalnursery.cashmemo.ui.components.DuplicateNumberBottomSheet
+import com.vishalnursery.cashmemo.ui.components.HistorySyncBadge
 import com.vishalnursery.cashmemo.ui.components.KpiSummaryPill
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
+import com.vishalnursery.cashmemo.ui.viewmodel.CentralSyncUiState
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -98,6 +106,9 @@ fun HistoryDashboardScreen(
     stats: DashboardStats,
     orderStats: OrderStats,
     settings: BusinessSettings,
+    centralSync: CentralSyncUiState = CentralSyncUiState(),
+    onResolveDuplicateNumber: (String, Long) -> Unit = { _, _ -> },
+    onKeepDuplicateAsIs: (String) -> Unit = {},
     historyTab: Int,
     searchQuery: String,
     selectedDate: String,
@@ -121,6 +132,7 @@ fun HistoryDashboardScreen(
     modifier: Modifier = Modifier
 ) {
     var pendingDeleteMemo by remember { mutableStateOf<CashMemo?>(null) }
+    var activeDuplicateConflict by remember { mutableStateOf<ConflictBillInfo?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var expandedDates by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     val coroutineScope = rememberCoroutineScope()
@@ -192,6 +204,54 @@ fun HistoryDashboardScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    activeDuplicateConflict?.let { conflict ->
+        DuplicateNumberBottomSheet(
+            conflict = conflict,
+            onChangeNumber = { chosen ->
+                activeDuplicateConflict = null
+                onResolveDuplicateNumber(conflict.billId, chosen)
+            },
+            onKeepAsIs = {
+                activeDuplicateConflict = null
+                onKeepDuplicateAsIs(conflict.billId)
+            },
+            onDismiss = { activeDuplicateConflict = null }
+        )
+    }
+
+    fun openDuplicateSheetFor(bill: CashMemo) {
+        val fromList = centralSync.conflicts.firstOrNull { it.billId == bill.id }
+        if (fromList != null) {
+            activeDuplicateConflict = fromList
+            return
+        }
+        val series = NumberSeries.forMemo(bill)
+        val parsed = bill.memoNumber.filter { it.isDigit() }.toLongOrNull() ?: 0L
+        val liveNext = if (series == NumberSeries.ORDER) {
+            centralSync.liveNextOrderNumber
+        } else {
+            centralSync.liveNextCashNumber
+        }
+        val pool = if (series == NumberSeries.ORDER) orders else memos
+        val other = pool.firstOrNull {
+            it.id != bill.id &&
+                (it.memoNumber.filter { c -> c.isDigit() }.toLongOrNull() ?: -1L) == parsed
+        }
+        activeDuplicateConflict = ConflictBillInfo(
+            billId = bill.id,
+            memoNumber = bill.memoNumber,
+            series = series,
+            customerName = bill.customerName,
+            date = bill.date,
+            grandTotal = bill.grandTotal,
+            numberState = NumberState.CONFLICT,
+            claimedBy = centralSync.billBadges[bill.id]?.claimOwner.orEmpty(),
+            suggestedNumber = maxOf(liveNext, parsed + 1L),
+            otherCustomerName = other?.customerName.orEmpty(),
+            otherDate = other?.date.orEmpty()
         )
     }
 
@@ -547,17 +607,22 @@ fun HistoryDashboardScreen(
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             dayMemos.forEach { memo ->
-                                                MemoHistoryCard(
-                                                    memo = memo,
-                                                    currencySymbol = settings.currencySymbol,
-                                                    onEdit = { onEditMemo(memo) },
-                                                    onDuplicate = { onDuplicateMemo(memo) },
-                                                    onPrint = { onPrintMemo(memo) },
-                                                    onShare = { onShareMemo(memo) },
-                                                    onShareJpeg = { onShareMemoJpeg(memo) },
-                                                    onSharePdf = { onShareMemoPdf(memo) },
-                                                    onDelete = { pendingDeleteMemo = memo }
-                                                )
+                                                key(memo.id) {
+                                                    MemoHistoryCard(
+                                                        memo = memo,
+                                                        currencySymbol = settings.currencySymbol,
+                                                        syncEnabled = centralSync.syncEnabled,
+                                                        syncBadge = centralSync.billBadges[memo.id]?.badge,
+                                                        onDuplicateBadgeClick = { openDuplicateSheetFor(memo) },
+                                                        onEdit = { onEditMemo(memo) },
+                                                        onDuplicate = { onDuplicateMemo(memo) },
+                                                        onPrint = { onPrintMemo(memo) },
+                                                        onShare = { onShareMemo(memo) },
+                                                        onShareJpeg = { onShareMemoJpeg(memo) },
+                                                        onSharePdf = { onShareMemoPdf(memo) },
+                                                        onDelete = { pendingDeleteMemo = memo }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -657,6 +722,9 @@ fun HistoryDashboardScreen(
                             OrderHistoryCard(
                                 order = order,
                                 currencySymbol = settings.currencySymbol,
+                                syncEnabled = centralSync.syncEnabled,
+                                syncBadge = centralSync.billBadges[order.id]?.badge,
+                                onDuplicateBadgeClick = { openDuplicateSheetFor(order) },
                                 onDeliver = { onDeliverOrder(order) },
                                 onEdit = { onEditMemo(order) },
                                 onDuplicate = { onDuplicateMemo(order) },
@@ -706,6 +774,9 @@ private fun SelectedDateChipRow(
 private fun MemoHistoryCard(
     memo: CashMemo,
     currencySymbol: String,
+    syncEnabled: Boolean,
+    syncBadge: BillSyncBadge?,
+    onDuplicateBadgeClick: () -> Unit,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
     onPrint: () -> Unit,
@@ -796,13 +867,20 @@ private fun MemoHistoryCard(
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (memo.isSynced) "Synced" else "Offline",
-                    fontSize = 10.sp,
-                    color = if (memo.isSynced) NurseryColors.BotanicalGreen else Color.Gray,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                if (syncEnabled) {
+                    HistorySyncBadge(
+                        badge = syncBadge ?: BillSyncBadge.SYNCED,
+                        onDuplicateClick = onDuplicateBadgeClick
+                    )
+                } else {
+                    Text(
+                        text = if (memo.isSynced) "Synced" else "Offline",
+                        fontSize = 10.sp,
+                        color = if (memo.isSynced) NurseryColors.BotanicalGreen else Color.Gray,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
 
             Text(
@@ -850,6 +928,9 @@ private fun MemoHistoryCard(
 private fun OrderHistoryCard(
     order: CashMemo,
     currencySymbol: String,
+    syncEnabled: Boolean,
+    syncBadge: BillSyncBadge?,
+    onDuplicateBadgeClick: () -> Unit,
     onDeliver: () -> Unit,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
@@ -958,6 +1039,13 @@ private fun OrderHistoryCard(
                         color = if (overdue) NurseryColors.DueRed else NurseryColors.MutedInk,
                         maxLines = 1,
                         softWrap = false
+                    )
+                }
+                if (syncEnabled) {
+                    Spacer(Modifier.width(6.dp))
+                    HistorySyncBadge(
+                        badge = syncBadge ?: BillSyncBadge.SYNCED,
+                        onDuplicateClick = onDuplicateBadgeClick
                     )
                 }
             }

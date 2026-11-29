@@ -120,12 +120,18 @@ import com.vishalnursery.cashmemo.domain.model.DiscountType
 import com.vishalnursery.cashmemo.domain.model.MemoType
 import com.vishalnursery.cashmemo.domain.model.OrderStatus
 import com.vishalnursery.cashmemo.domain.model.PlantRate
+import com.vishalnursery.cashmemo.domain.sync.NumberSeries
+import com.vishalnursery.cashmemo.domain.sync.NumberState
+import com.vishalnursery.cashmemo.domain.sync.SyncConnectionState
 import com.vishalnursery.cashmemo.domain.util.CustomerMatcher
 import com.vishalnursery.cashmemo.domain.util.IndianCurrencyFormatter
 import com.vishalnursery.cashmemo.ui.components.CompactTextField
 import com.vishalnursery.cashmemo.ui.components.LocalBottomOverlayInset
+import com.vishalnursery.cashmemo.ui.components.MemoNumberSyncStatusRow
+import com.vishalnursery.cashmemo.ui.components.RemoteMemoChangedBanner
 import com.vishalnursery.cashmemo.ui.components.UpiQrDialog
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
+import com.vishalnursery.cashmemo.ui.viewmodel.CentralSyncUiState
 import com.vishalnursery.cashmemo.ui.viewmodel.EditorUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -142,6 +148,11 @@ fun ReviewEditorScreen(
     settings: BusinessSettings,
     customers: List<CustomerProfile>,
     plantRates: List<PlantRate>,
+    centralSync: CentralSyncUiState = CentralSyncUiState(),
+    focusMemoNumberNonce: Int = 0,
+    onSnapToLiveNumber: () -> Unit = {},
+    onLoadRemoteVersion: () -> Unit = {},
+    onKeepLocalVersion: () -> Unit = {},
     onUpdateMemoNumber: (String) -> Unit,
     onUpdateDate: (String) -> Unit,
     onToggleMemoType: (MemoType) -> Unit = {},
@@ -198,6 +209,13 @@ fun ReviewEditorScreen(
     var showShareSheet by remember { mutableStateOf(false) }
     var showDeliveryDatePicker by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val memoNumberFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(focusMemoNumberNonce) {
+        if (focusMemoNumberNonce > 0) {
+            memoNumberFocusRequester.requestFocus()
+        }
+    }
 
     if (showDeliveryDatePicker) {
         val initialMillis = runCatching {
@@ -640,6 +658,12 @@ fun ReviewEditorScreen(
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            RemoteMemoChangedBanner(
+                banner = editorState.remoteChangeBanner,
+                onLoadRemote = onLoadRemoteVersion,
+                onKeepMine = onKeepLocalVersion
+            )
+
             // Collapsible OCR Source Card when created from Camera/Gallery Scan
             if (editorState.rawOcrText.isNotBlank()) {
                 Card(
@@ -721,7 +745,9 @@ fun ReviewEditorScreen(
                                 )
                             },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(memoNumberFocusRequester)
                         )
                         CompactTextField(
                             value = editorState.date,
@@ -735,6 +761,25 @@ fun ReviewEditorScreen(
                             },
                             singleLine = true,
                             modifier = Modifier.weight(1.3f)
+                        )
+                    }
+                    if (centralSync.syncEnabled) {
+                        val liveNext = if (editorState.isOrder) {
+                            centralSync.liveNextOrderNumber
+                        } else {
+                            centralSync.liveNextCashNumber
+                        }
+                        val editingMeta = editorState.editingMemoId?.let { centralSync.billBadges[it] }
+                        val isUnconfirmedBill = editorState.editingMemoId != null &&
+                            editingMeta?.numberState != NumberState.CONFIRMED
+                        MemoNumberSyncStatusRow(
+                            liveNextNumber = liveNext,
+                            isNewMemo = editorState.editingMemoId == null,
+                            isFollowingLive = editorState.editingMemoId == null && !editorState.numberTouchedByUser,
+                            isOffline = centralSync.connection == SyncConnectionState.Offline,
+                            isUnconfirmedBill = isUnconfirmedBill,
+                            takenHint = editorState.typedNumberTakenHint,
+                            onSnapToLiveNumber = onSnapToLiveNumber
                         )
                     }
                     if (editorState.isOrder) {
@@ -1946,6 +1991,7 @@ fun ReviewEditorScreen(
                     ) {
                         OutlinedButton(
                             onClick = { onSaveMemo(false) },
+                            enabled = !editorState.isSavingMemo,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1955,6 +2001,7 @@ fun ReviewEditorScreen(
 
                         Button(
                             onClick = { showShareSheet = true },
+                            enabled = !editorState.isSavingMemo,
                             colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                         ) {

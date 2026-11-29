@@ -124,7 +124,31 @@ data class ConflictBillInfo(
     val grandTotal: Double,
     val numberState: NumberState,
     val claimedBy: String,
-    val suggestedNumber: Long
+    val suggestedNumber: Long,
+    val otherCustomerName: String = "",
+    val otherDate: String = ""
+)
+
+enum class BillSyncBadge {
+    SYNCED,
+    PENDING,
+    DUPLICATE
+}
+
+data class BillSyncMetaUi(
+    val billId: String,
+    val badge: BillSyncBadge,
+    val claimOwner: String = "",
+    val numberState: NumberState = NumberState.CONFIRMED
+)
+
+data class ConflictingBillOwner(
+    val billId: String,
+    val memoNumber: String,
+    val series: NumberSeries,
+    val customerName: String,
+    val date: String,
+    val claimedByDeviceId: String = ""
 )
 
 enum class RemoteChangeKind {

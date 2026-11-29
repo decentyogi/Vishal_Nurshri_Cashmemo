@@ -10,6 +10,7 @@ import com.vishalnursery.cashmemo.data.repository.CashmemoRepository
 import com.vishalnursery.cashmemo.data.repository.PlantRateImportPolicy
 import com.vishalnursery.cashmemo.data.repository.SyncMode
 import com.vishalnursery.cashmemo.data.repository.SyncScopes
+import com.vishalnursery.cashmemo.data.sync.SyncController
 import com.vishalnursery.cashmemo.data.update.UpdateCheckResult
 import com.vishalnursery.cashmemo.data.update.UpdateChecker
 import com.vishalnursery.cashmemo.domain.model.AiExtractedItem
@@ -32,6 +33,15 @@ import com.vishalnursery.cashmemo.domain.model.RateNameStyle
 import com.vishalnursery.cashmemo.domain.model.ScanEngine
 import com.vishalnursery.cashmemo.domain.model.TranslationMode
 import com.vishalnursery.cashmemo.domain.model.round2
+import com.vishalnursery.cashmemo.domain.sync.ClaimResult
+import com.vishalnursery.cashmemo.domain.sync.ConflictingBillOwner
+import com.vishalnursery.cashmemo.domain.sync.FirstTimeMode
+import com.vishalnursery.cashmemo.domain.sync.NumberMode
+import com.vishalnursery.cashmemo.domain.sync.NumberSeries
+import com.vishalnursery.cashmemo.domain.sync.NumberState
+import com.vishalnursery.cashmemo.domain.sync.RemoteChangeKind
+import com.vishalnursery.cashmemo.domain.sync.SyncAuthState
+import com.vishalnursery.cashmemo.domain.sync.SyncConnectionState
 import com.vishalnursery.cashmemo.domain.util.AiTextParser
 import com.vishalnursery.cashmemo.domain.util.CustomerMatcher
 import com.vishalnursery.cashmemo.domain.util.DateUtils
@@ -56,7 +66,8 @@ import java.util.Locale
 
 class CashmemoViewModel(
     private val repository: CashmemoRepository,
-    private val geminiService: GeminiVisionService
+    private val geminiService: GeminiVisionService,
+    private val syncController: SyncController? = null
 ) : ViewModel() {
 
     private val searchQueryFlow = MutableStateFlow("")
@@ -82,9 +93,11 @@ class CashmemoViewModel(
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
     private var initializedEditorNumber = false
+    private var lastRemoteToastAtMs: Long = 0L
 
     init {
         observeStateStreams()
+        observeSyncStreams()
     }
 
     private fun observeStateStreams() {
@@ -135,14 +148,34 @@ class CashmemoViewModel(
                 _uiState.update { current ->
                     val updatedEditor = if (!initializedEditorNumber && current.editor.editingMemoId == null) {
                         initializedEditorNumber = true
+                        val liveCash = current.centralSync.liveNextCashNumber
+                        val liveOrder = current.centralSync.liveNextOrderNumber
+                        val defaultNum = if (current.centralSync.syncEnabled) {
+                            if (current.editor.isOrder) maxOf(liveOrder, data.settings.nextOrderNumber.toLong()).toString()
+                            else maxOf(liveCash, data.settings.nextMemoNumber.toLong()).toString()
+                        } else {
+                            if (current.editor.isOrder) data.settings.nextOrderNumber.toString()
+                            else data.settings.nextMemoNumber.toString()
+                        }
                         current.editor.copy(
-                            memoNumber = if (current.editor.isOrder) data.settings.nextOrderNumber.toString() else data.settings.nextMemoNumber.toString(),
+                            memoNumber = defaultNum,
                             taxPercentageText = if (data.settings.enableTax && data.settings.defaultTaxPercentage > 0) {
                                 formatEditableNumber(data.settings.defaultTaxPercentage)
                             } else ""
                         )
                     } else {
                         current.editor
+                    }
+                    val refreshedHint = if (current.centralSync.syncEnabled && updatedEditor.numberTouchedByUser) {
+                        findLocalConflictHint(
+                            series = if (updatedEditor.isOrder) NumberSeries.ORDER else NumberSeries.CASH,
+                            memoNumberText = updatedEditor.memoNumber,
+                            excludeBillId = updatedEditor.editingMemoId,
+                            memos = data.memos,
+                            orders = data.orders
+                        )
+                    } else {
+                        null
                     }
                     current.copy(
                         allMemos = data.memos,
@@ -160,16 +193,9 @@ class CashmemoViewModel(
                         historyTab = data.historyTab,
                         dashboardStats = data.stats,
                         orderStats = data.orderStats,
-                        editor = updatedEditor
+                        editor = updatedEditor.copy(typedNumberTakenHint = refreshedHint)
                     )
                 }
-            }
-        }
-
-        // Also observe last sync status
-        viewModelScope.launch {
-            repository.settingsFlow.collect {
-                // Keep settings in sync
             }
         }
 
@@ -177,6 +203,111 @@ class CashmemoViewModel(
         viewModelScope.launch {
             delay(2500)
             checkUpdateSilent()
+        }
+    }
+
+    private fun observeSyncStreams() {
+        val controller = syncController ?: return
+
+        viewModelScope.launch {
+            val coreFlow = combine(
+                controller.syncEnabled,
+                controller.authState,
+                controller.connection,
+                controller.status,
+                controller.pendingCount
+            ) { enabled, auth, conn, status, pending ->
+                SyncCoreSnapshot(enabled, auth, conn, status, pending)
+            }
+            val metaFlow = combine(
+                controller.lastSyncAt,
+                controller.hasCompletedInitialSetup,
+                controller.liveNextNumber(NumberSeries.CASH),
+                controller.liveNextNumber(NumberSeries.ORDER),
+                controller.conflicts
+            ) { lastSync, setupDone, nextCash, nextOrder, conflicts ->
+                SyncMetaSnapshot(lastSync, setupDone, nextCash, nextOrder, conflicts)
+            }
+            combine(
+                coreFlow,
+                metaFlow,
+                controller.billSyncMetas
+            ) { core, meta, badges ->
+                Triple(core, meta, badges)
+            }.collect { (core, meta, badges) ->
+                _uiState.update { current ->
+                    val updatedCentral = current.centralSync.copy(
+                        syncEnabled = core.enabled,
+                        authState = core.auth,
+                        connection = core.conn,
+                        status = core.status,
+                        pendingCount = core.pending,
+                        lastSyncAt = meta.lastSyncAt,
+                        hasCompletedInitialSetup = meta.setupDone,
+                        liveNextCashNumber = meta.nextCash,
+                        liveNextOrderNumber = meta.nextOrder,
+                        conflicts = meta.conflicts,
+                        billBadges = badges
+                    )
+                    val editor = current.editor
+                    val shouldAutoFollow = core.enabled &&
+                        editor.editingMemoId == null &&
+                        !editor.numberTouchedByUser
+                    val liveNum = if (editor.isOrder) meta.nextOrder else meta.nextCash
+                    val updatedEditor = if (shouldAutoFollow && editor.memoNumber != liveNum.toString()) {
+                        editor.copy(memoNumber = liveNum.toString())
+                    } else {
+                        editor
+                    }
+                    current.copy(
+                        centralSync = updatedCentral,
+                        editor = updatedEditor
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            controller.remoteChangeEvents.collect { evt ->
+                val current = _uiState.value
+                if (current.editor.editingMemoId == evt.billId &&
+                    (evt.kind == RemoteChangeKind.UPDATED || evt.kind == RemoteChangeKind.DELETED)
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            editor = it.editor.copy(
+                                remoteChangeBanner = RemoteEditorBanner(
+                                    billId = evt.billId,
+                                    isDeleted = evt.kind == RemoteChangeKind.DELETED
+                                )
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            controller.remoteSyncPulse.collect {
+                val current = _uiState.value
+                if (!current.centralSync.syncEnabled) return@collect
+                if (current.activeDestination == AppDestination.EDITOR &&
+                    current.editor.remoteChangeBanner != null
+                ) {
+                    return@collect
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastRemoteToastAtMs >= 15_000L) {
+                    lastRemoteToastAtMs = now
+                    _events.emit(UiEvent.ShowMessage("Updated from another device"))
+                }
+            }
+        }
+    }
+
+    fun openCentralSyncSettings() {
+        go(AppDestination.SETTINGS, replaceCurrent = false) {
+            it.copy(openCentralSyncNonce = it.openCentralSyncNonce + 1)
         }
     }
 
@@ -582,11 +713,19 @@ class CashmemoViewModel(
             .mapIndexed { idx, item -> item.copy(serialNo = idx + 1) }
 
         val hasPaid = edited.paidAmount.isNotBlank()
+        val hasAiNumber = edited.memoNumber.isNotBlank()
+        val defaultNewNo = defaultNewMemoNumber(MemoType.CASH)
+        val finalNo = edited.memoNumber.ifBlank { defaultNewNo }
+        val aiTakenHint = if (_uiState.value.centralSync.syncEnabled && hasAiNumber) {
+            findLocalConflictHint(NumberSeries.CASH, finalNo, null)
+        } else null
         go(AppDestination.EDITOR) {
             it.copy(
                 scanner = it.scanner.copy(pendingAiReview = null),
                 editor = EditorUiState(
-                    memoNumber = edited.memoNumber.ifBlank { settings.nextMemoNumber.toString() },
+                    memoNumber = finalNo,
+                    numberTouchedByUser = hasAiNumber,
+                    typedNumberTakenHint = aiTakenHint,
                     date = edited.date.ifBlank { CashMemo.todayFormatted() },
                     customerName = edited.customerName.trim(),
                     customerMobile = edited.customerMobile.trim(),
@@ -623,13 +762,27 @@ class CashmemoViewModel(
 
     // --- Review Editor Actions ---
 
+    private fun defaultNewMemoNumber(type: MemoType): String {
+        val state = _uiState.value
+        val settings = state.settings
+        return if (state.centralSync.syncEnabled) {
+            when (type) {
+                MemoType.ORDER -> maxOf(state.centralSync.liveNextOrderNumber, settings.nextOrderNumber.toLong()).toString()
+                MemoType.CASH -> maxOf(state.centralSync.liveNextCashNumber, settings.nextMemoNumber.toLong()).toString()
+            }
+        } else {
+            if (type == MemoType.ORDER) settings.nextOrderNumber.toString() else settings.nextMemoNumber.toString()
+        }
+    }
+
     fun startNewBlankMemo() {
         val settings = _uiState.value.settings
         go(AppDestination.EDITOR) {
             it.copy(
                 editor = EditorUiState(
                     editingMemoId = null,
-                    memoNumber = settings.nextMemoNumber.toString(),
+                    memoNumber = defaultNewMemoNumber(MemoType.CASH),
+                    numberTouchedByUser = false,
                     date = CashMemo.todayFormatted(),
                     taxPercentageText = if (settings.enableTax && settings.defaultTaxPercentage > 0) {
                         formatEditableNumber(settings.defaultTaxPercentage)
@@ -640,21 +793,53 @@ class CashmemoViewModel(
         }
     }
 
-    fun updateMemoNumber(value: String) = updateEditor { it.copy(memoNumber = value) }
+    fun updateMemoNumber(value: String) {
+        updateEditor { state ->
+            val series = if (state.isOrder) NumberSeries.ORDER else NumberSeries.CASH
+            val hint = if (_uiState.value.centralSync.syncEnabled) {
+                findLocalConflictHint(series, value, state.editingMemoId)
+            } else {
+                null
+            }
+            state.copy(
+                memoNumber = value,
+                numberTouchedByUser = true,
+                typedNumberTakenHint = hint
+            )
+        }
+    }
+
+    fun snapEditorToLiveNumber() {
+        updateEditor { state ->
+            if (state.editingMemoId != null) return@updateEditor state
+            val liveNum = defaultNewMemoNumber(state.memoType)
+            state.copy(
+                memoNumber = liveNum,
+                numberTouchedByUser = false,
+                typedNumberTakenHint = null
+            )
+        }
+    }
+
     fun updateDate(value: String) = updateEditor { it.copy(date = value) }
     fun updateDueDate(value: String) = updateEditor { it.copy(dueDate = value) }
     fun updateOrderStatusInEditor(status: OrderStatus) = updateEditor { it.copy(orderStatus = status) }
 
     fun toggleMemoType(type: MemoType) {
-        val settings = _uiState.value.settings
+        val stateSnapshot = _uiState.value
+        val settings = stateSnapshot.settings
         updateEditor { state ->
             if (state.editingMemoId != null || state.memoType == type) return@updateEditor state
             val isOrder = type == MemoType.ORDER
-            val defaultCashNo = settings.nextMemoNumber.toString()
-            val defaultOrderNo = settings.nextOrderNumber.toString()
+            val defaultCashNo = defaultNewMemoNumber(MemoType.CASH)
+            val defaultOrderNo = defaultNewMemoNumber(MemoType.ORDER)
             val updatedNo = when {
-                isOrder && (state.memoNumber.isBlank() || state.memoNumber == defaultCashNo) -> defaultOrderNo
-                !isOrder && (state.memoNumber.isBlank() || state.memoNumber == defaultOrderNo) -> defaultCashNo
+                stateSnapshot.centralSync.syncEnabled && !state.numberTouchedByUser ->
+                    if (isOrder) defaultOrderNo else defaultCashNo
+                isOrder && (state.memoNumber.isBlank() || state.memoNumber == defaultCashNo || state.memoNumber == settings.nextMemoNumber.toString()) ->
+                    defaultOrderNo
+                !isOrder && (state.memoNumber.isBlank() || state.memoNumber == defaultOrderNo || state.memoNumber == settings.nextOrderNumber.toString()) ->
+                    defaultCashNo
                 else -> state.memoNumber
             }
             val updatedMethod = if (isOrder && state.paymentMethod.equals("Credit", ignoreCase = true)) {
@@ -667,9 +852,14 @@ class CashmemoViewModel(
                 !isOrder && state.paymentStatusNote.isBlank() -> "Carry Forward"
                 else -> state.paymentStatusNote
             }
+            val series = if (isOrder) NumberSeries.ORDER else NumberSeries.CASH
+            val hint = if (stateSnapshot.centralSync.syncEnabled) {
+                findLocalConflictHint(series, updatedNo, state.editingMemoId)
+            } else null
             state.copy(
                 memoType = type,
                 memoNumber = updatedNo,
+                typedNumberTakenHint = hint,
                 previousDuesText = if (isOrder) "" else state.previousDuesText,
                 dueDate = if (isOrder) state.dueDate else "",
                 deliveringOrderId = if (isOrder) null else state.deliveringOrderId,
@@ -977,92 +1167,514 @@ class CashmemoViewModel(
     }
 
     fun saveCurrentMemo(printAfterSave: Boolean = false) {
-        val editor = _uiState.value.editor
-        val calc = editor.calculation
-        val settings = _uiState.value.settings
-
-        val validItems = editor.items
-            .filter { it.description.isNotBlank() || it.rate > 0.0 }
-            .ifEmpty { listOf(MemoItem(serialNo = 1, description = "Plant Item", quantity = 1.0, rate = calc.subtotal)) }
-            .mapIndexed { idx, item -> item.copy(serialNo = idx + 1) }
-
-        val defaultNo = if (editor.isOrder) settings.nextOrderNumber.toString() else settings.nextMemoNumber.toString()
-        val statusNote = if (editor.isOrder) {
-            editor.paymentStatusNote.trim()
-        } else if (calc.balanceDue > 0.009) {
-            editor.paymentStatusNote.ifBlank { "Carry Forward" }
-        } else {
-            "Fully Paid"
-        }
-
-        val memo = CashMemo(
-            id = editor.editingMemoId ?: CashMemo.newMemoId(),
-            memoNumber = editor.memoNumber.ifBlank { defaultNo },
-            date = editor.date.ifBlank { CashMemo.todayFormatted() },
-            dueDate = if (editor.isOrder) editor.dueDate.trim() else "",
-            customerName = editor.customerName.trim(),
-            customerMobile = editor.customerMobile.trim(),
-            customerAddress = editor.customerAddress.trim(),
-            items = validItems,
-            discount = editor.discountText.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0,
-            discountType = editor.discountType,
-            taxPercentage = calc.taxRate,
-            taxAmount = calc.taxAmount,
-            previousDues = if (editor.isOrder) 0.0 else calc.previousDues,
-            subtotal = calc.subtotal,
-            grandTotal = calc.grandTotal,
-            paidAmount = calc.effectivePaid,
-            balanceDue = calc.balanceDue,
-            paymentMethod = editor.paymentMethod,
-            paymentStatusNote = statusNote,
-            notes = editor.notes,
-            rawOcrText = editor.rawOcrText,
-            sourceImageUri = editor.sourceImageUri,
-            isWholesale = editor.isWholesaleMode,
-            memoType = editor.memoType,
-            orderStatus = if (editor.isOrder) editor.orderStatus else OrderStatus.PENDING,
-            linkedMemoId = if (editor.isOrder) editor.linkedMemoId else "",
-            createdAt = editor.createdAt,
-            updatedAt = System.currentTimeMillis()
+        performEditorAction(
+            action = if (printAfterSave) PendingEditorAction.SAVE_AND_PRINT else PendingEditorAction.SAVE_ONLY
         )
+    }
 
-        val linkedOrderId = if (editor.isOrder) null else editor.deliveringOrderId
+    fun shareCurrentEditorAsJpeg() {
+        performEditorAction(PendingEditorAction.SHARE_JPEG)
+    }
 
+    fun shareCurrentEditorAsPdf() {
+        performEditorAction(PendingEditorAction.SHARE_PDF)
+    }
+
+    fun confirmUseSuggestedNumber() {
+        val prompt = _uiState.value.takenNumberPrompt ?: return
+        _uiState.update {
+            it.copy(
+                takenNumberPrompt = null,
+                editor = it.editor.copy(
+                    memoNumber = prompt.suggestedNumber.toString(),
+                    numberTouchedByUser = true,
+                    typedNumberTakenHint = null
+                )
+            )
+        }
+        performEditorAction(
+            action = prompt.pendingAction,
+            forcedNumber = prompt.suggestedNumber,
+            memoOverride = prompt.memo.copy(memoNumber = prompt.suggestedNumber.toString())
+        )
+    }
+
+    fun dismissTakenPromptAndFocusNumber() {
+        _uiState.update {
+            it.copy(
+                takenNumberPrompt = null,
+                focusMemoNumberNonce = it.focusMemoNumberNonce + 1
+            )
+        }
+    }
+
+    fun confirmOfflineShareAnyway() {
+        val prompt = _uiState.value.offlineSharePrompt ?: return
+        _uiState.update { it.copy(offlineSharePrompt = null) }
+        performEditorAction(
+            action = prompt.pendingAction,
+            bypassOfflineSharePrompt = true,
+            memoOverride = prompt.memo
+        )
+    }
+
+    fun dismissOfflineSharePrompt() {
+        _uiState.update { it.copy(offlineSharePrompt = null) }
+    }
+
+    fun retryFailedSave() {
+        val prompt = _uiState.value.saveRetryPrompt ?: return
+        _uiState.update { it.copy(saveRetryPrompt = null) }
+        performEditorAction(
+            action = prompt.pendingAction,
+            memoOverride = prompt.memo
+        )
+    }
+
+    fun dismissSaveRetryPrompt() {
+        _uiState.update { it.copy(saveRetryPrompt = null) }
+    }
+
+    fun loadRemoteVersionIntoEditor() {
+        val currentState = _uiState.value
+        val editingId = currentState.editor.editingMemoId ?: return
         viewModelScope.launch {
-            repository.saveMemo(memo, linkedOrderId = linkedOrderId)
-                .onSuccess { saved ->
-                    val label = if (saved.isOrder) "Order" else "Memo"
-                    _events.emit(UiEvent.ShowMessage("$label #${saved.memoNumber} saved successfully"))
-                    if (printAfterSave) {
-                        _events.emit(UiEvent.TriggerPrint(saved, settings))
-                    }
-                    val targetTab = if (saved.isOrder) 1 else 0
-                    historyTabFlow.value = targetTab
-                    val nextCashNo = if (!saved.isOrder) {
-                        val used = saved.memoNumber.filter { it.isDigit() }.toIntOrNull()
-                        if (used != null && used >= settings.nextMemoNumber) used + 1 else settings.nextMemoNumber
-                    } else {
-                        settings.nextMemoNumber
-                    }
-                    go(AppDestination.HISTORY, replaceCurrent = true) {
+            val remoteMemo = (currentState.allMemos + currentState.allOrders)
+                .firstOrNull { it.id == editingId }
+                ?: repository.getMemoById(editingId)
+            if (remoteMemo != null) {
+                _uiState.update {
+                    it.copy(editor = remoteMemo.toEditorState(isNewDraft = false))
+                }
+            } else {
+                _uiState.update {
+                    it.copy(editor = it.editor.copy(remoteChangeBanner = null))
+                }
+            }
+        }
+    }
+
+    fun keepLocalEditorVersion() {
+        _uiState.update {
+            it.copy(editor = it.editor.copy(remoteChangeBanner = null))
+        }
+    }
+
+    // --- Central Sync Settings & Conflict UI Actions ---
+
+    fun setCentralSyncEnabled(enabled: Boolean) {
+        val controller = syncController ?: return
+        viewModelScope.launch {
+            controller.setEnabled(enabled)
+        }
+    }
+
+    fun signInCentralSync(email: String, password: String) {
+        val controller = syncController ?: return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    centralSync = it.centralSync.copy(
+                        isSigningIn = true,
+                        signInError = null
+                    )
+                )
+            }
+            val result = controller.signIn(email, password)
+            result.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        centralSync = it.centralSync.copy(
+                            isSigningIn = false,
+                            signInError = null
+                        )
+                    )
+                }
+                if (!controller.hasCompletedInitialSetup.value) {
+                    openFirstTimeSyncSetup()
+                } else if (!controller.syncEnabled.value) {
+                    controller.setEnabled(true)
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        centralSync = it.centralSync.copy(
+                            isSigningIn = false,
+                            signInError = err.localizedMessage ?: "Sign-in failed"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun signOutCentralSync() {
+        syncController?.signOut()
+        _uiState.update {
+            it.copy(
+                centralSync = it.centralSync.copy(
+                    signInError = null,
+                    showFirstTimeSheet = false
+                )
+            )
+        }
+    }
+
+    fun syncNowCentralSync() {
+        val controller = syncController ?: return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(centralSync = it.centralSync.copy(isManualSyncing = true))
+            }
+            val res = controller.syncNow()
+            _uiState.update {
+                it.copy(centralSync = it.centralSync.copy(isManualSyncing = false))
+            }
+            res.onSuccess {
+                _events.emit(UiEvent.ShowMessage("Central sync completed"))
+            }.onFailure { err ->
+                _events.emit(UiEvent.ShowMessage(err.localizedMessage ?: "Sync failed"))
+            }
+        }
+    }
+
+    fun openFirstTimeSyncSetup() {
+        val controller = syncController ?: return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    centralSync = it.centralSync.copy(
+                        showFirstTimeSheet = true,
+                        isLoadingDryRun = true,
+                        dryRunError = null,
+                        firstTimeError = null,
+                        firstTimeSummary = null
+                    )
+                )
+            }
+            controller.dryRunFirstTime()
+                .onSuccess { dry ->
+                    _uiState.update {
                         it.copy(
-                            historyTab = targetTab,
-                            editor = EditorUiState(
-                                editingMemoId = null,
-                                memoType = MemoType.CASH,
-                                memoNumber = nextCashNo.toString(),
-                                date = CashMemo.todayFormatted(),
-                                taxPercentageText = if (settings.enableTax && settings.defaultTaxPercentage > 0) {
-                                    formatEditableNumber(settings.defaultTaxPercentage)
-                                } else "",
-                                rateLinks = emptyMap()
+                            centralSync = it.centralSync.copy(
+                                isLoadingDryRun = false,
+                                dryRun = dry,
+                                dryRunError = null
                             )
                         )
                     }
                 }
                 .onFailure { err ->
-                    _events.emit(UiEvent.ShowMessage("Failed to save: ${err.localizedMessage}"))
+                    _uiState.update {
+                        it.copy(
+                            centralSync = it.centralSync.copy(
+                                isLoadingDryRun = false,
+                                dryRunError = err.localizedMessage ?: "Could not check cloud counts"
+                            )
+                        )
+                    }
                 }
+        }
+    }
+
+    fun runFirstTimeSyncSetup(mode: FirstTimeMode) {
+        val controller = syncController ?: return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    centralSync = it.centralSync.copy(
+                        isRunningFirstTime = true,
+                        firstTimeError = null
+                    )
+                )
+            }
+            controller.runFirstTime(mode)
+                .onSuccess { summary ->
+                    _uiState.update {
+                        it.copy(
+                            centralSync = it.centralSync.copy(
+                                isRunningFirstTime = false,
+                                firstTimeSummary = summary,
+                                firstTimeError = null
+                            )
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            centralSync = it.centralSync.copy(
+                                isRunningFirstTime = false,
+                                firstTimeError = err.localizedMessage ?: "Initial sync failed"
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    fun dismissFirstTimeSyncSetup() {
+        _uiState.update {
+            it.copy(
+                centralSync = it.centralSync.copy(
+                    showFirstTimeSheet = false,
+                    firstTimeError = null
+                )
+            )
+        }
+    }
+
+    fun resolveDuplicateBillNumber(billId: String, newNumber: Long) {
+        val controller = syncController ?: return
+        viewModelScope.launch {
+            when (val res = controller.resolveConflict(billId, newNumber)) {
+                is ClaimResult.Saved -> {
+                    _events.emit(UiEvent.ShowMessage("Updated to #${res.number}"))
+                }
+                is ClaimResult.Taken -> {
+                    val existing = (uiState.value.allMemos + uiState.value.allOrders)
+                        .firstOrNull { it.id == billId }
+                    val series = if (existing?.isOrder == true) NumberSeries.ORDER else NumberSeries.CASH
+                    val owner = findLocalConflictHint(series, res.requested.toString(), billId)
+                        ?: controller.lookupConflictingBillOwner(series, res.requested, billId)
+                    val ownerSummary = owner?.customerName?.ifBlank { "Customer" } ?: "another device"
+                    _events.emit(UiEvent.ShowMessage("#${res.requested} is already used by $ownerSummary (try #${res.suggestion})"))
+                }
+                is ClaimResult.Offline -> {
+                    _events.emit(UiEvent.ShowMessage("Saved offline - will confirm #${newNumber} when back online"))
+                }
+                is ClaimResult.Failed -> {
+                    _events.emit(UiEvent.ShowMessage(res.reason))
+                }
+            }
+        }
+    }
+
+    fun keepDuplicateNumberAsIs(billId: String) {
+        val controller = syncController ?: return
+        viewModelScope.launch {
+            controller.keepConflictAsIs(billId)
+            _events.emit(UiEvent.ShowMessage("Kept current number"))
+        }
+    }
+
+    private fun performEditorAction(
+        action: PendingEditorAction,
+        forcedNumber: Long? = null,
+        bypassOfflineSharePrompt: Boolean = false,
+        memoOverride: CashMemo? = null
+    ) {
+        val stateSnapshot = _uiState.value
+        val editor = stateSnapshot.editor
+        if (editor.isSavingMemo) return
+
+        val settings = stateSnapshot.settings
+        val memo = memoOverride ?: buildTransientMemoForExport()
+        val linkedOrderId = if (editor.isOrder) null else editor.deliveringOrderId
+
+        if (!stateSnapshot.centralSync.syncEnabled || syncController == null) {
+            when (action) {
+                PendingEditorAction.SHARE_JPEG -> viewModelScope.launch {
+                    _events.emit(UiEvent.ShareMemoImages(memo, settings))
+                }
+                PendingEditorAction.SHARE_PDF -> viewModelScope.launch {
+                    _events.emit(UiEvent.ShareMemoPdf(memo, settings))
+                }
+                PendingEditorAction.SAVE_ONLY, PendingEditorAction.SAVE_AND_PRINT -> {
+                    val printAfterSave = action == PendingEditorAction.SAVE_AND_PRINT
+                    viewModelScope.launch {
+                        repository.saveMemo(memo, linkedOrderId = linkedOrderId)
+                            .onSuccess { saved ->
+                                val label = if (saved.isOrder) "Order" else "Memo"
+                                _events.emit(UiEvent.ShowMessage("$label #${saved.memoNumber} saved successfully"))
+                                if (printAfterSave) {
+                                    _events.emit(UiEvent.TriggerPrint(saved, settings))
+                                }
+                                resetEditorAndNavigateToHistory(saved, settings)
+                            }
+                            .onFailure { err ->
+                                _events.emit(UiEvent.ShowMessage("Failed to save: ${err.localizedMessage}"))
+                            }
+                    }
+                }
+            }
+            return
+        }
+
+        val controller = syncController
+        val series = NumberSeries.forMemo(memo)
+        val existingBadge = stateSnapshot.centralSync.billBadges[memo.id]
+        val numberChanged = editor.editingMemoId != null &&
+            editor.originalSavedMemoNumber != null &&
+            editor.originalSavedMemoNumber != memo.memoNumber.trim()
+        val needsConfirmation = editor.editingMemoId == null ||
+            numberChanged ||
+            existingBadge == null ||
+            existingBadge.numberState != NumberState.CONFIRMED
+
+        val isOnlineReady = stateSnapshot.centralSync.authState is SyncAuthState.SignedIn &&
+            stateSnapshot.centralSync.connection == SyncConnectionState.Online
+
+        if (action != PendingEditorAction.SAVE_ONLY &&
+            !isOnlineReady &&
+            needsConfirmation &&
+            !bypassOfflineSharePrompt
+        ) {
+            _uiState.update {
+                it.copy(offlineSharePrompt = OfflineSharePrompt(memo = memo, pendingAction = action))
+            }
+            return
+        }
+
+        val mode = when {
+            forcedNumber != null && forcedNumber > 0L -> NumberMode.Exact(forcedNumber)
+            editor.editingMemoId != null && !numberChanged -> NumberMode.Keep
+            editor.numberTouchedByUser || numberChanged -> {
+                val parsed = memo.memoNumber.filter { it.isDigit() }.toLongOrNull()
+                if (parsed != null && parsed > 0L) NumberMode.Exact(parsed) else NumberMode.Auto
+            }
+            else -> NumberMode.Auto
+        }
+        val expectedUiNum = memo.memoNumber.filter { it.isDigit() }.toLongOrNull()
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(editor = it.editor.copy(isSavingMemo = true))
+            }
+            try {
+                when (val res = controller.claimNumberAndSave(memo, series, mode, expectedUiNum)) {
+                    is ClaimResult.Saved -> {
+                        if (!linkedOrderId.isNullOrBlank()) {
+                            repository.linkDeliveredOrderForMemo(linkedOrderId, memo.id)
+                        }
+                        val savedMemo = repository.getMemoById(memo.id)
+                            ?: memo.copy(memoNumber = res.number.toString(), isSynced = true)
+                        val msg = if (res.wasBumped && expectedUiNum != null) {
+                            "Someone saved #$expectedUiNum just before you - yours is #${res.number}"
+                        } else {
+                            "Saved as #${res.number}"
+                        }
+                        _events.emit(UiEvent.ShowMessage(msg))
+                        handlePostSaveAction(action, savedMemo, settings, navigateToHistory = action == PendingEditorAction.SAVE_ONLY || action == PendingEditorAction.SAVE_AND_PRINT)
+                    }
+
+                    is ClaimResult.Taken -> {
+                        val owner = findLocalConflictHint(series, res.requested.toString(), memo.id)
+                            ?: controller.lookupConflictingBillOwner(series, res.requested, memo.id)
+                        _uiState.update {
+                            it.copy(
+                                takenNumberPrompt = TakenNumberPrompt(
+                                    memo = memo,
+                                    requestedNumber = res.requested,
+                                    suggestedNumber = res.suggestion,
+                                    ownerName = owner?.customerName.orEmpty().ifBlank {
+                                        if (res.claimedByDeviceId.isNotBlank()) "Device ${res.claimedByDeviceId.take(10)}" else ""
+                                    },
+                                    ownerDate = owner?.date.orEmpty(),
+                                    pendingAction = action
+                                )
+                            )
+                        }
+                    }
+
+                    is ClaimResult.Offline -> {
+                        if (!linkedOrderId.isNullOrBlank()) {
+                            repository.linkDeliveredOrderForMemo(linkedOrderId, memo.id)
+                        }
+                        val savedOffline = repository.getMemoById(memo.id) ?: memo
+                        _events.emit(UiEvent.ShowMessage("Saved offline - will confirm the number when you're back online"))
+                        if (action != PendingEditorAction.SAVE_ONLY && !bypassOfflineSharePrompt) {
+                            _uiState.update {
+                                it.copy(
+                                    editor = savedOffline.toEditorState(isNewDraft = false),
+                                    offlineSharePrompt = OfflineSharePrompt(memo = savedOffline, pendingAction = action)
+                                )
+                            }
+                        } else {
+                            handlePostSaveAction(
+                                action = action,
+                                savedMemo = savedOffline,
+                                settings = settings,
+                                navigateToHistory = action == PendingEditorAction.SAVE_ONLY || action == PendingEditorAction.SAVE_AND_PRINT
+                            )
+                        }
+                    }
+
+                    is ClaimResult.Failed -> {
+                        _uiState.update {
+                            it.copy(
+                                saveRetryPrompt = SaveRetryPrompt(
+                                    memo = memo,
+                                    message = res.reason,
+                                    pendingAction = action
+                                )
+                            )
+                        }
+                    }
+                }
+            } finally {
+                _uiState.update {
+                    it.copy(editor = it.editor.copy(isSavingMemo = false))
+                }
+            }
+        }
+    }
+
+    private suspend fun handlePostSaveAction(
+        action: PendingEditorAction,
+        savedMemo: CashMemo,
+        settings: BusinessSettings,
+        navigateToHistory: Boolean
+    ) {
+        when (action) {
+            PendingEditorAction.SAVE_ONLY -> {
+                if (navigateToHistory) resetEditorAndNavigateToHistory(savedMemo, settings)
+            }
+            PendingEditorAction.SAVE_AND_PRINT -> {
+                _events.emit(UiEvent.TriggerPrint(savedMemo, settings))
+                if (navigateToHistory) resetEditorAndNavigateToHistory(savedMemo, settings)
+            }
+            PendingEditorAction.SHARE_JPEG -> {
+                _uiState.update {
+                    it.copy(editor = savedMemo.toEditorState(isNewDraft = false))
+                }
+                _events.emit(UiEvent.ShareMemoImages(savedMemo, settings))
+            }
+            PendingEditorAction.SHARE_PDF -> {
+                _uiState.update {
+                    it.copy(editor = savedMemo.toEditorState(isNewDraft = false))
+                }
+                _events.emit(UiEvent.ShareMemoPdf(savedMemo, settings))
+            }
+        }
+    }
+
+    private fun resetEditorAndNavigateToHistory(saved: CashMemo, settings: BusinessSettings) {
+        val targetTab = if (saved.isOrder) 1 else 0
+        historyTabFlow.value = targetTab
+        val central = _uiState.value.centralSync
+        val nextCashNo = if (!saved.isOrder) {
+            val used = saved.memoNumber.filter { it.isDigit() }.toIntOrNull()
+            val localNext = if (used != null && used >= settings.nextMemoNumber) used + 1 else settings.nextMemoNumber
+            if (central.syncEnabled) maxOf(localNext.toLong(), central.liveNextCashNumber).toInt() else localNext
+        } else {
+            if (central.syncEnabled) maxOf(settings.nextMemoNumber.toLong(), central.liveNextCashNumber).toInt() else settings.nextMemoNumber
+        }
+        go(AppDestination.HISTORY, replaceCurrent = true) {
+            it.copy(
+                historyTab = targetTab,
+                editor = EditorUiState(
+                    editingMemoId = null,
+                    memoType = MemoType.CASH,
+                    memoNumber = nextCashNo.toString(),
+                    numberTouchedByUser = false,
+                    date = CashMemo.todayFormatted(),
+                    taxPercentageText = if (settings.enableTax && settings.defaultTaxPercentage > 0) {
+                        formatEditableNumber(settings.defaultTaxPercentage)
+                    } else "",
+                    rateLinks = emptyMap()
+                )
+            )
         }
     }
 
@@ -1076,7 +1688,7 @@ class CashmemoViewModel(
             .ifEmpty { listOf(MemoItem(serialNo = 1, description = "Plant Item", quantity = 1.0, rate = calc.subtotal)) }
             .mapIndexed { idx, item -> item.copy(serialNo = idx + 1) }
 
-        val defaultNo = if (editor.isOrder) settings.nextOrderNumber.toString() else settings.nextMemoNumber.toString()
+        val defaultNo = defaultNewMemoNumber(editor.memoType)
         val statusNote = if (editor.isOrder) {
             editor.paymentStatusNote.trim()
         } else if (calc.balanceDue > 0.009) {
@@ -1115,20 +1727,6 @@ class CashmemoViewModel(
             createdAt = editor.createdAt,
             updatedAt = System.currentTimeMillis()
         )
-    }
-
-    fun shareCurrentEditorAsJpeg() {
-        val memo = buildTransientMemoForExport()
-        viewModelScope.launch {
-            _events.emit(UiEvent.ShareMemoImages(memo, _uiState.value.settings))
-        }
-    }
-
-    fun shareCurrentEditorAsPdf() {
-        val memo = buildTransientMemoForExport()
-        viewModelScope.launch {
-            _events.emit(UiEvent.ShareMemoPdf(memo, _uiState.value.settings))
-        }
     }
 
     fun savePermanentUpiConfig(vpa: String, payeeName: String = "", note: String = "") {
@@ -1188,20 +1786,18 @@ class CashmemoViewModel(
     }
 
     fun duplicateMemo(memo: CashMemo) {
-        val nextNum = if (memo.isOrder) {
-            _uiState.value.settings.nextOrderNumber.toString()
-        } else {
-            _uiState.value.settings.nextMemoNumber.toString()
-        }
+        val nextNum = defaultNewMemoNumber(memo.memoType)
         go(AppDestination.EDITOR) {
             it.copy(
-                editor = memo.toEditorState(isNewDraft = true).copy(memoNumber = nextNum)
+                editor = memo.toEditorState(isNewDraft = true).copy(
+                    memoNumber = nextNum,
+                    numberTouchedByUser = false
+                )
             )
         }
     }
 
     fun startDeliverOrder(order: CashMemo) {
-        val settings = _uiState.value.settings
         val hasAdvance = order.paidAmount > 0.009
         go(AppDestination.EDITOR) {
             it.copy(
@@ -1211,7 +1807,8 @@ class CashmemoViewModel(
                     orderStatus = OrderStatus.PENDING,
                     linkedMemoId = "",
                     deliveringOrderId = order.id,
-                    memoNumber = settings.nextMemoNumber.toString(),
+                    memoNumber = defaultNewMemoNumber(MemoType.CASH),
+                    numberTouchedByUser = false,
                     date = CashMemo.todayFormatted(),
                     dueDate = "",
                     customerName = order.customerName,
@@ -1358,10 +1955,10 @@ class CashmemoViewModel(
     }
 
     fun createNewBillForCustomer(customer: CustomerProfile) {
-        val settings = _uiState.value.settings
         val initialEditor = EditorUiState(
             editingMemoId = null,
-            memoNumber = settings.nextMemoNumber.toString(),
+            memoNumber = defaultNewMemoNumber(MemoType.CASH),
+            numberTouchedByUser = false,
             date = CashMemo.todayFormatted(),
             customerName = customer.name,
             customerMobile = customer.phoneNumber,
@@ -1896,6 +2493,8 @@ class CashmemoViewModel(
             linkedMemoId = if (isNewDraft) "" else linkedMemoId,
             deliveringOrderId = null,
             memoNumber = memoNumber,
+            originalSavedMemoNumber = if (isNewDraft) null else memoNumber.trim(),
+            numberTouchedByUser = false,
             date = date,
             dueDate = dueDate,
             customerName = customerName,
@@ -1920,10 +2519,49 @@ class CashmemoViewModel(
         )
     }
 
+    private fun findLocalConflictHint(
+        series: NumberSeries,
+        memoNumberText: String,
+        excludeBillId: String?,
+        memos: List<CashMemo> = _uiState.value.allMemos,
+        orders: List<CashMemo> = _uiState.value.allOrders
+    ): ConflictingBillOwner? {
+        val typedNum = memoNumberText.filter { it.isDigit() }.toLongOrNull() ?: return null
+        if (typedNum <= 0L) return null
+        val pool = if (series == NumberSeries.ORDER) orders else memos
+        val match = pool.firstOrNull { existing ->
+            existing.id != excludeBillId &&
+                (existing.memoNumber.filter { it.isDigit() }.toLongOrNull() ?: -1L) == typedNum
+        } ?: return null
+        return ConflictingBillOwner(
+            billId = match.id,
+            memoNumber = match.memoNumber,
+            series = series,
+            customerName = match.customerName,
+            date = match.date
+        )
+    }
+
     private fun formatEditableNumber(value: Double): String {
         val clean = if (value.isFinite()) value else 0.0
         return if (clean % 1.0 == 0.0) clean.toLong().toString() else clean.toString()
     }
+
+    private data class SyncCoreSnapshot(
+        val enabled: Boolean,
+        val auth: SyncAuthState,
+        val conn: SyncConnectionState,
+        val status: com.vishalnursery.cashmemo.domain.sync.SyncStatus,
+        val pending: Int
+    )
+
+    private data class SyncMetaSnapshot(
+        val lastSyncAt: Long,
+        val setupDone: Boolean,
+        val nextCash: Long,
+        val nextOrder: Long,
+        val conflicts: List<com.vishalnursery.cashmemo.domain.sync.ConflictBillInfo>
+    )
 
     private data class HistoryControls(
         val query: String,
@@ -1953,11 +2591,12 @@ class CashmemoViewModel(
 
     class Factory(
         private val repository: CashmemoRepository,
-        private val geminiService: GeminiVisionService
+        private val geminiService: GeminiVisionService,
+        private val syncController: SyncController? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return CashmemoViewModel(repository, geminiService) as T
+            return CashmemoViewModel(repository, geminiService, syncController) as T
         }
     }
 }

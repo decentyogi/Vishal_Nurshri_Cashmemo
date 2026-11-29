@@ -27,6 +27,7 @@ class SyncPreferencesStore(private val context: Context) {
 
     private object Keys {
         val SYNC_ENABLED = booleanPreferencesKey("sync_enabled")
+        val INITIAL_SETUP_DONE = booleanPreferencesKey("initial_setup_done")
         val DEVICE_ID = stringPreferencesKey("device_id")
         val LAST_SYNC_AT = longPreferencesKey("last_sync_at")
         val SETTINGS_UPDATED_AT = longPreferencesKey("settings_updated_at")
@@ -53,6 +54,10 @@ class SyncPreferencesStore(private val context: Context) {
         prefs[Keys.SYNC_ENABLED] ?: false
     }
 
+    val initialSetupDoneFlow: Flow<Boolean> = context.centralSyncDataStore.data.map { prefs ->
+        prefs[Keys.INITIAL_SETUP_DONE] ?: false
+    }
+
     val lastSyncAtFlow: Flow<Long> = context.centralSyncDataStore.data.map { prefs ->
         prefs[Keys.LAST_SYNC_AT] ?: 0L
     }
@@ -69,6 +74,12 @@ class SyncPreferencesStore(private val context: Context) {
     suspend fun setSyncEnabled(enabled: Boolean) {
         context.centralSyncDataStore.edit { prefs ->
             prefs[Keys.SYNC_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setInitialSetupDone(done: Boolean) {
+        context.centralSyncDataStore.edit { prefs ->
+            prefs[Keys.INITIAL_SETUP_DONE] = done
         }
     }
 

@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -97,6 +100,12 @@ import com.vishalnursery.cashmemo.domain.model.RateNameStyle
 import com.vishalnursery.cashmemo.domain.model.ScanEngine
 import com.vishalnursery.cashmemo.domain.model.TranslationMode
 import com.vishalnursery.cashmemo.domain.model.normalized
+import com.vishalnursery.cashmemo.domain.sync.ConflictBillInfo
+import com.vishalnursery.cashmemo.domain.sync.FirstTimeMode
+import com.vishalnursery.cashmemo.ui.components.CentralSyncSettingsSection
+import com.vishalnursery.cashmemo.ui.components.ConflictsListBottomSheet
+import com.vishalnursery.cashmemo.ui.components.DuplicateNumberBottomSheet
+import com.vishalnursery.cashmemo.ui.components.FirstTimeSyncSetupBottomSheet
 import com.vishalnursery.cashmemo.ui.components.LocalBottomOverlayInset
 import com.vishalnursery.cashmemo.ui.components.SettingsSection
 import com.vishalnursery.cashmemo.ui.components.SettingsSwitchRow
@@ -104,6 +113,7 @@ import com.vishalnursery.cashmemo.ui.components.SettingsTextField
 import com.vishalnursery.cashmemo.ui.components.SyncActionTile
 import com.vishalnursery.cashmemo.ui.components.UpiQrDialog
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
+import com.vishalnursery.cashmemo.ui.viewmodel.CentralSyncUiState
 import com.vishalnursery.cashmemo.ui.viewmodel.SyncDryRunResult
 import com.vishalnursery.cashmemo.ui.viewmodel.UpdateState
 import java.io.File
@@ -111,10 +121,21 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun SettingsScreen(
     settings: BusinessSettings,
+    centralSync: CentralSyncUiState = CentralSyncUiState(),
+    openCentralSyncNonce: Int = 0,
+    onToggleCentralSync: (Boolean) -> Unit = {},
+    onSignInCentralSync: (String, String) -> Unit = { _, _ -> },
+    onSignOutCentralSync: () -> Unit = {},
+    onSyncNowCentralSync: () -> Unit = {},
+    onOpenFirstTimeSyncSetup: () -> Unit = {},
+    onRunFirstTimeSyncSetup: (FirstTimeMode) -> Unit = {},
+    onDismissFirstTimeSyncSetup: () -> Unit = {},
+    onResolveDuplicateNumber: (String, Long) -> Unit = { _, _ -> },
+    onKeepDuplicateAsIs: (String) -> Unit = {},
     isSyncing: Boolean,
     syncProgressText: String?,
     lastSyncStatus: String,
@@ -192,9 +213,21 @@ fun SettingsScreen(
     var shopExpanded by rememberSaveable { mutableStateOf(true) }
     var upiExpanded by rememberSaveable { mutableStateOf(false) }
     var aiExpanded by rememberSaveable { mutableStateOf(false) }
+    var centralSyncExpanded by rememberSaveable { mutableStateOf(false) }
     var syncExpanded by rememberSaveable { mutableStateOf(false) }
     var backupExpanded by rememberSaveable { mutableStateOf(false) }
     var updatesExpanded by rememberSaveable { mutableStateOf(true) }
+
+    val centralSyncBringIntoViewRequester = remember { BringIntoViewRequester() }
+    var showCentralConflictsSheet by remember { mutableStateOf(false) }
+    var selectedCentralConflict by remember { mutableStateOf<ConflictBillInfo?>(null) }
+
+    LaunchedEffect(openCentralSyncNonce) {
+        if (openCentralSyncNonce > 0) {
+            centralSyncExpanded = true
+            centralSyncBringIntoViewRequester.bringIntoView()
+        }
+    }
 
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val density = LocalDensity.current
@@ -598,6 +631,20 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // Central Sync (Firebase) Section (additive, leaves Web sync untouched)
+            CentralSyncSettingsSection(
+                syncState = centralSync,
+                expanded = centralSyncExpanded,
+                onToggleExpanded = { centralSyncExpanded = !centralSyncExpanded },
+                onToggleSyncEnabled = onToggleCentralSync,
+                onSignIn = onSignInCentralSync,
+                onSignOut = onSignOutCentralSync,
+                onSyncNow = onSyncNowCentralSync,
+                onOpenFirstTimeSetup = onOpenFirstTimeSyncSetup,
+                onOpenConflicts = { showCentralConflictsSheet = true },
+                modifier = Modifier.bringIntoViewRequester(centralSyncBringIntoViewRequester)
+            )
 
             // B.4 Web sync Section
             val serverSummary = if (draft.serverBaseUrl.isNotBlank()) {
@@ -1243,6 +1290,41 @@ fun SettingsScreen(
             progressText = syncProgressText,
             onConfirm = onConfirmDryRun,
             onDismiss = onDismissDryRun
+        )
+    }
+
+    if (centralSync.showFirstTimeSheet) {
+        FirstTimeSyncSetupBottomSheet(
+            syncState = centralSync,
+            onRetryDryRun = onOpenFirstTimeSyncSetup,
+            onConfirmSetup = onRunFirstTimeSyncSetup,
+            onDismiss = onDismissFirstTimeSyncSetup
+        )
+    }
+
+    if (showCentralConflictsSheet && centralSync.conflicts.isNotEmpty()) {
+        ConflictsListBottomSheet(
+            conflicts = centralSync.conflicts,
+            onSelectConflict = { conflict ->
+                showCentralConflictsSheet = false
+                selectedCentralConflict = conflict
+            },
+            onDismiss = { showCentralConflictsSheet = false }
+        )
+    }
+
+    selectedCentralConflict?.let { conflict ->
+        DuplicateNumberBottomSheet(
+            conflict = conflict,
+            onChangeNumber = { chosen ->
+                selectedCentralConflict = null
+                onResolveDuplicateNumber(conflict.billId, chosen)
+            },
+            onKeepAsIs = {
+                selectedCentralConflict = null
+                onKeepDuplicateAsIs(conflict.billId)
+            },
+            onDismiss = { selectedCentralConflict = null }
         )
     }
 }

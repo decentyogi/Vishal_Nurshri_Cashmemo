@@ -17,9 +17,12 @@ import com.vishalnursery.cashmemo.data.repository.toEntity
 import com.vishalnursery.cashmemo.data.repository.toItemEntities
 import com.vishalnursery.cashmemo.domain.model.BusinessSettings
 import com.vishalnursery.cashmemo.domain.model.CashMemo
+import com.vishalnursery.cashmemo.domain.sync.BillSyncBadge
+import com.vishalnursery.cashmemo.domain.sync.BillSyncMetaUi
 import com.vishalnursery.cashmemo.domain.sync.CentralSyncHooks
 import com.vishalnursery.cashmemo.domain.sync.ClaimResult
 import com.vishalnursery.cashmemo.domain.sync.ConflictBillInfo
+import com.vishalnursery.cashmemo.domain.sync.ConflictingBillOwner
 import com.vishalnursery.cashmemo.domain.sync.FirstTimeDryRun
 import com.vishalnursery.cashmemo.domain.sync.FirstTimeMode
 import com.vishalnursery.cashmemo.domain.sync.FirstTimeSummary
@@ -121,12 +124,43 @@ class SyncController(
     val pendingCount: StateFlow<Int> = syncDao.observeOutboxCount()
         .stateIn(scope, SharingStarted.Eagerly, 0)
 
+    val lastSyncAt: StateFlow<Long> = preferences.lastSyncAtFlow
+        .stateIn(scope, SharingStarted.Eagerly, 0L)
+
+    val hasCompletedInitialSetup: StateFlow<Boolean> = preferences.initialSetupDoneFlow
+        .stateIn(scope, SharingStarted.Eagerly, false)
+
+    val billSyncMetas: StateFlow<Map<String, BillSyncMetaUi>> = combine(
+        memoDao.observeEverything(),
+        syncDao.observeAllBillMetas()
+    ) { memos, metas ->
+        val metaById = metas.associateBy { it.entityId }
+        memos.associate { entity ->
+            val id = entity.memo.id
+            val meta = metaById[id]
+            val numberState = NumberState.fromWire(meta?.numberState)
+            val badge = when {
+                numberState == NumberState.CONFLICT -> BillSyncBadge.DUPLICATE
+                meta?.pending == true || numberState == NumberState.PROVISIONAL -> BillSyncBadge.PENDING
+                meta == null && !entity.memo.isSynced -> BillSyncBadge.PENDING
+                else -> BillSyncBadge.SYNCED
+            }
+            id to BillSyncMetaUi(
+                billId = id,
+                badge = badge,
+                claimOwner = meta?.claimOwner.orEmpty(),
+                numberState = numberState
+            )
+        }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
     val conflicts: StateFlow<List<ConflictBillInfo>> = combine(
         memoDao.observeEverything(),
         syncDao.observeAllBillMetas(),
         preferences.mirroredCountersFlow
     ) { memos, metas, counters ->
         val memoById = memos.associateBy { it.memo.id }
+        val allDomains = memos.map { it.toDomain() }
         metas.asSequence()
             .filter { it.numberState == NumberState.CONFLICT.wireValue && !it.deleted }
             .mapNotNull { meta ->
@@ -135,6 +169,11 @@ class SyncController(
                 val series = NumberSeries.forMemo(memo)
                 val currentNum = memo.memoNumber.filter { it.isDigit() }.toLongOrNull() ?: 0L
                 val suggested = maxOf(counters.nextFor(series), currentNum + 1L)
+                val otherBill = allDomains.firstOrNull { other ->
+                    other.id != memo.id &&
+                        NumberSeries.forMemo(other) == series &&
+                        (other.memoNumber.filter { c -> c.isDigit() }.toLongOrNull() ?: -1L) == currentNum
+                }
                 ConflictBillInfo(
                     billId = memo.id,
                     memoNumber = memo.memoNumber,
@@ -144,7 +183,9 @@ class SyncController(
                     grandTotal = memo.grandTotal,
                     numberState = NumberState.CONFLICT,
                     claimedBy = meta.claimOwner,
-                    suggestedNumber = suggested
+                    suggestedNumber = suggested,
+                    otherCustomerName = otherBill?.customerName.orEmpty(),
+                    otherDate = otherBill?.date.orEmpty()
                 )
             }
             .toList()
@@ -154,6 +195,9 @@ class SyncController(
 
     private val _remoteChangeEvents = MutableSharedFlow<RemoteChangeEvent>(extraBufferCapacity = 32)
     val remoteChangeEvents: SharedFlow<RemoteChangeEvent> = _remoteChangeEvents.asSharedFlow()
+
+    private val _remoteSyncPulse = MutableSharedFlow<Long>(extraBufferCapacity = 16)
+    val remoteSyncPulse: SharedFlow<Long> = _remoteSyncPulse.asSharedFlow()
 
     fun liveNextNumber(series: NumberSeries): StateFlow<Long> {
         return nextNumberFlows.getOrPut(series) {
@@ -388,6 +432,7 @@ class SyncController(
             val summary = firstTimeRunner.execute(mode) { events ->
                 events.forEach { _remoteChangeEvents.tryEmit(it) }
             }
+            preferences.setInitialSetupDone(true)
             preferences.setSyncEnabled(true)
             fatalSyncError.value = null
             if (isForeground.value && networkMonitor.isOnline()) {
@@ -497,6 +542,60 @@ class SyncController(
             applier.recalculateAllCustomerLedgers()
         }
         return result
+    }
+
+    suspend fun markInitialSetupDone() {
+        preferences.setInitialSetupDone(true)
+    }
+
+    suspend fun keepConflictAsIs(billId: String) {
+        val existingMeta = syncDao.getMeta(SyncEntityType.BILL.wireName, billId) ?: return
+        syncDao.upsertMeta(
+            existingMeta.copy(
+                numberState = NumberState.CONFIRMED.wireValue,
+                claimOwner = "",
+                pending = false
+            )
+        )
+    }
+
+    suspend fun lookupConflictingBillOwner(
+        series: NumberSeries,
+        number: Long,
+        excludeBillId: String? = null
+    ): ConflictingBillOwner? {
+        if (number <= 0L) return null
+        val localMatch = memoDao.getEverythingOnce()
+            .asSequence()
+            .map { it.toDomain() }
+            .firstOrNull { memo ->
+                memo.id != excludeBillId &&
+                    NumberSeries.forMemo(memo) == series &&
+                    memo.memoNumber.filter { it.isDigit() }.toLongOrNull() == number
+            }
+        if (localMatch != null) {
+            return ConflictingBillOwner(
+                billId = localMatch.id,
+                memoNumber = localMatch.memoNumber,
+                series = series,
+                customerName = localMatch.customerName,
+                date = localMatch.date
+            )
+        }
+        if (!authClient.isSignedIn() || !networkMonitor.isOnline()) return null
+        return runCatching {
+            val claim = remoteStore.fetchClaim(series, number) ?: return@runCatching null
+            if (claim.billId == excludeBillId) return@runCatching null
+            val remoteBill = remoteStore.fetchBillById(claim.billId)?.data
+            ConflictingBillOwner(
+                billId = claim.billId,
+                memoNumber = remoteBill?.memoNumber?.ifBlank { number.toString() } ?: number.toString(),
+                series = series,
+                customerName = remoteBill?.customerName.orEmpty(),
+                date = remoteBill?.date.orEmpty(),
+                claimedByDeviceId = claim.deviceId
+            )
+        }.getOrNull()
     }
 
     // --- CentralSyncHooks (invoked by CashmemoRepository & NotesRepository) ---
@@ -745,6 +844,9 @@ class SyncController(
                 val res = block()
                 res.billEvents.forEach { _remoteChangeEvents.tryEmit(it) }
                 val now = System.currentTimeMillis()
+                if (res.appliedCount > 0) {
+                    _remoteSyncPulse.tryEmit(now)
+                }
                 preferences.setLastSyncAt(now)
                 if (syncDao.getOutboxOrdered().isEmpty() && fatalSyncError.value == null) {
                     _status.value = SyncStatus.Synced(now)

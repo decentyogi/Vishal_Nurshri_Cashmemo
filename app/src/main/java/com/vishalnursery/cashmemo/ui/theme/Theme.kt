@@ -1,6 +1,7 @@
 package com.vishalnursery.cashmemo.ui.theme
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -49,13 +50,44 @@ private val LightColorScheme = lightColorScheme(
     onSurfaceVariant = NurseryColors.MutedText,
     outline = NurseryColors.OutlineSoft,
     error = NurseryColors.DueRed,
-    errorContainer = NurseryColors.DueRedContainer
+    errorContainer = NurseryColors.DueRedContainer,
+    onErrorContainer = Color(0xFF7F1D1D)
+)
+
+private val DarkColorScheme = darkColorScheme(
+    primary = Color(0xFFFFB2BB),
+    onPrimary = Color(0xFF5E0B19),
+    primaryContainer = Color(0xFF751223),
+    onPrimaryContainer = Color(0xFFFFD9DE),
+    secondary = Color(0xFF8CD6A4),
+    onSecondary = Color(0xFF06381A),
+    secondaryContainer = Color(0xFF14522D),
+    onSecondaryContainer = Color(0xFFC2F0CE),
+    tertiary = Color(0xFFF3BF62),
+    onTertiary = Color(0xFF422C00),
+    tertiaryContainer = Color(0xFF5F4100),
+    onTertiaryContainer = Color(0xFFFFDFAA),
+    background = Color(0xFF171214),
+    onBackground = Color(0xFFECE0E2),
+    surface = Color(0xFF201A1C),
+    onSurface = Color(0xFFECE0E2),
+    surfaceVariant = Color(0xFF342B2E),
+    onSurfaceVariant = Color(0xFFD5C2C6),
+    outline = Color(0xFF6B585D),
+    outlineVariant = Color(0xFF4A3C40),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6)
 )
 
 @Composable
-fun CashmemoTheme(content: @Composable () -> Unit) {
+fun CashmemoTheme(
+    darkTheme: Boolean = false,
+    content: @Composable () -> Unit
+) {
     MaterialTheme(
-        colorScheme = LightColorScheme,
+        colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
         content = content
     )
 }

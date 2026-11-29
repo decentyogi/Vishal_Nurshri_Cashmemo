@@ -129,6 +129,16 @@ class FirestoreRemoteStore(
         return snaps.documents.mapNotNull { converter.claimFromSnapshot(it) }
     }
 
+    suspend fun fetchClaim(series: NumberSeries, number: Long): RemoteClaim? {
+        val snap = claimRef(series, number).get(Source.SERVER).await()
+        return converter.claimFromSnapshot(snap)
+    }
+
+    suspend fun fetchBillById(billId: String): RemoteEnvelope<BillDto>? {
+        val snap = billRef(billId).get(Source.SERVER).await()
+        return converter.envelopeFromSnapshot(snap, BillDto::class.java)
+    }
+
     override suspend fun fetchAllCustomers(includeDeleted: Boolean): List<RemoteEnvelope<CustomerDto>> =
         fetchAllFromCollection(SyncEntityType.CUSTOMER, CustomerDto::class.java, includeDeleted)
 

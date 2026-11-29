@@ -90,6 +90,32 @@ class CashmemoRepository(
 
     suspend fun getSettingsOnce(): BusinessSettings = settingsDataStore.getSettingsOnce()
 
+    suspend fun getMemoById(id: String): CashMemo? = withContext(Dispatchers.IO) {
+        memoDao.getMemoById(id)?.toDomain()
+    }
+
+    suspend fun linkDeliveredOrderForMemo(orderId: String, memoId: String) = withContext(Dispatchers.IO) {
+        val orderEntity = memoDao.getMemoById(orderId)?.memo ?: return@withContext
+        if (orderEntity.memoType == MemoType.ORDER.wireValue) {
+            val now = System.currentTimeMillis()
+            memoDao.insertMemo(
+                orderEntity.copy(
+                    orderStatus = OrderStatus.DELIVERED.wireValue,
+                    linkedMemoId = memoId,
+                    updatedAt = now
+                )
+            )
+            memoDao.getMemoById(orderId)?.toDomain()?.let { ord ->
+                syncHooks?.onBillSaved(
+                    memo = ord,
+                    isNewBill = false,
+                    numberChanged = false,
+                    timestamp = now
+                )
+            }
+        }
+    }
+
     suspend fun saveSettings(settings: BusinessSettings): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             settingsDataStore.saveSettings(settings)

@@ -15,6 +15,14 @@ import com.vishalnursery.cashmemo.domain.model.OrderFilter
 import com.vishalnursery.cashmemo.domain.model.OrderStats
 import com.vishalnursery.cashmemo.domain.model.OrderStatus
 import com.vishalnursery.cashmemo.domain.model.PlantRate
+import com.vishalnursery.cashmemo.domain.sync.BillSyncMetaUi
+import com.vishalnursery.cashmemo.domain.sync.ConflictBillInfo
+import com.vishalnursery.cashmemo.domain.sync.ConflictingBillOwner
+import com.vishalnursery.cashmemo.domain.sync.FirstTimeDryRun
+import com.vishalnursery.cashmemo.domain.sync.FirstTimeSummary
+import com.vishalnursery.cashmemo.domain.sync.SyncAuthState
+import com.vishalnursery.cashmemo.domain.sync.SyncConnectionState
+import com.vishalnursery.cashmemo.domain.sync.SyncStatus
 import com.vishalnursery.cashmemo.domain.util.ParsedRateRow
 
 enum class AppDestination(val label: String) {
@@ -58,7 +66,12 @@ data class EditorUiState(
     val rateLinks: Map<String, RateLink> = emptyMap(),
     val rawOcrText: String = "",
     val sourceImageUri: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val numberTouchedByUser: Boolean = false,
+    val originalSavedMemoNumber: String? = null,
+    val typedNumberTakenHint: ConflictingBillOwner? = null,
+    val remoteChangeBanner: RemoteEditorBanner? = null,
+    val isSavingMemo: Boolean = false
 ) {
     val isOrder: Boolean
         get() = memoType == MemoType.ORDER
@@ -158,7 +171,69 @@ data class CashmemoUiState(
     val isSyncing: Boolean = false,
     val syncProgressText: String? = null,
     val lastSyncStatus: String = "Never synced",
-    val dryRunPreview: SyncDryRunResult? = null
+    val dryRunPreview: SyncDryRunResult? = null,
+    val centralSync: CentralSyncUiState = CentralSyncUiState(),
+    val takenNumberPrompt: TakenNumberPrompt? = null,
+    val offlineSharePrompt: OfflineSharePrompt? = null,
+    val saveRetryPrompt: SaveRetryPrompt? = null,
+    val focusMemoNumberNonce: Int = 0,
+    val openCentralSyncNonce: Int = 0
+)
+
+enum class PendingEditorAction {
+    SAVE_ONLY,
+    SAVE_AND_PRINT,
+    SHARE_JPEG,
+    SHARE_PDF
+}
+
+data class TakenNumberPrompt(
+    val memo: CashMemo,
+    val requestedNumber: Long,
+    val suggestedNumber: Long,
+    val ownerName: String,
+    val ownerDate: String,
+    val pendingAction: PendingEditorAction
+)
+
+data class OfflineSharePrompt(
+    val memo: CashMemo,
+    val pendingAction: PendingEditorAction
+)
+
+data class SaveRetryPrompt(
+    val memo: CashMemo,
+    val message: String,
+    val pendingAction: PendingEditorAction
+)
+
+data class RemoteEditorBanner(
+    val billId: String,
+    val isDeleted: Boolean
+)
+
+data class CentralSyncUiState(
+    val syncEnabled: Boolean = false,
+    val authState: SyncAuthState = SyncAuthState.SignedOut,
+    val connection: SyncConnectionState = SyncConnectionState.Online,
+    val status: SyncStatus = SyncStatus.Off,
+    val pendingCount: Int = 0,
+    val lastSyncAt: Long = 0L,
+    val hasCompletedInitialSetup: Boolean = false,
+    val isSigningIn: Boolean = false,
+    val signInError: String? = null,
+    val isManualSyncing: Boolean = false,
+    val showFirstTimeSheet: Boolean = false,
+    val isLoadingDryRun: Boolean = false,
+    val dryRun: FirstTimeDryRun? = null,
+    val dryRunError: String? = null,
+    val isRunningFirstTime: Boolean = false,
+    val firstTimeSummary: FirstTimeSummary? = null,
+    val firstTimeError: String? = null,
+    val liveNextCashNumber: Long = 1001L,
+    val liveNextOrderNumber: Long = 101L,
+    val conflicts: List<ConflictBillInfo> = emptyList(),
+    val billBadges: Map<String, BillSyncMetaUi> = emptyMap()
 )
 
 sealed interface UiEvent {

@@ -55,7 +55,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vishalnursery.cashmemo.ui.components.BillDocumentRenderer
 import com.vishalnursery.cashmemo.ui.components.CashmemoPrintHelper
 import com.vishalnursery.cashmemo.ui.components.LocalBottomOverlayInset
+import com.vishalnursery.cashmemo.ui.components.OfflineShareConfirmDialog
+import com.vishalnursery.cashmemo.ui.components.SaveRetryDialog
 import com.vishalnursery.cashmemo.ui.components.ShareExportHelper
+import com.vishalnursery.cashmemo.ui.components.SyncStatusChip
+import com.vishalnursery.cashmemo.ui.components.TakenNumberDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.vishalnursery.cashmemo.ui.screens.CatalogLedgerScreen
@@ -80,7 +84,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             CashmemoTheme {
                 val viewModel: CashmemoViewModel = viewModel(
-                    factory = CashmemoViewModel.Factory(app.repository, app.geminiVisionService)
+                    factory = CashmemoViewModel.Factory(app.repository, app.geminiVisionService, app.syncController)
                 )
                 val notesViewModel: NotesViewModel = viewModel(
                     factory = NotesViewModel.Factory(app.notesRepository)
@@ -201,6 +205,29 @@ fun CashmemoAppRoot(
             )
         }
 
+        // Sync confirmation & collision dialogs
+        uiState.takenNumberPrompt?.let { prompt ->
+            TakenNumberDialog(
+                prompt = prompt,
+                onUseSuggestion = viewModel::confirmUseSuggestedNumber,
+                onPickAnother = viewModel::dismissTakenPromptAndFocusNumber
+            )
+        }
+        uiState.offlineSharePrompt?.let { prompt ->
+            OfflineShareConfirmDialog(
+                prompt = prompt,
+                onShareAnyway = viewModel::confirmOfflineShareAnyway,
+                onWait = viewModel::dismissOfflineSharePrompt
+            )
+        }
+        uiState.saveRetryPrompt?.let { prompt ->
+            SaveRetryDialog(
+                prompt = prompt,
+                onRetry = viewModel::retryFailedSave,
+                onDismiss = viewModel::dismissSaveRetryPrompt
+            )
+        }
+
         Scaffold(
             snackbarHost = {
                 SnackbarHost(
@@ -253,6 +280,13 @@ fun CashmemoAppRoot(
                         actionIconContentColor = Color.White
                     ),
                     actions = {
+                        SyncStatusChip(
+                            syncEnabled = uiState.centralSync.syncEnabled,
+                            connection = uiState.centralSync.connection,
+                            status = uiState.centralSync.status,
+                            onClick = viewModel::openCentralSyncSettings,
+                            modifier = Modifier.padding(end = 2.dp)
+                        )
                         IconButton(onClick = { viewModel.navigateTo(AppDestination.SETTINGS) }) {
                             Icon(Icons.Default.Settings, contentDescription = "Settings")
                         }
@@ -310,6 +344,11 @@ fun CashmemoAppRoot(
                     settings = uiState.settings,
                     customers = uiState.customers,
                     plantRates = uiState.plantRates,
+                    centralSync = uiState.centralSync,
+                    focusMemoNumberNonce = uiState.focusMemoNumberNonce,
+                    onSnapToLiveNumber = viewModel::snapEditorToLiveNumber,
+                    onLoadRemoteVersion = viewModel::loadRemoteVersionIntoEditor,
+                    onKeepLocalVersion = viewModel::keepLocalEditorVersion,
                     onUpdateMemoNumber = viewModel::updateMemoNumber,
                     onUpdateDate = viewModel::updateDate,
                     onToggleMemoType = viewModel::toggleMemoType,
@@ -355,6 +394,9 @@ fun CashmemoAppRoot(
                     stats = uiState.dashboardStats,
                     orderStats = uiState.orderStats,
                     settings = uiState.settings,
+                    centralSync = uiState.centralSync,
+                    onResolveDuplicateNumber = viewModel::resolveDuplicateBillNumber,
+                    onKeepDuplicateAsIs = viewModel::keepDuplicateNumberAsIs,
                     historyTab = uiState.historyTab,
                     searchQuery = uiState.searchQuery,
                     selectedDate = uiState.selectedHistoryDate,
@@ -431,6 +473,17 @@ fun CashmemoAppRoot(
 
                 AppDestination.SETTINGS -> SettingsScreen(
                     settings = uiState.settings,
+                    centralSync = uiState.centralSync,
+                    openCentralSyncNonce = uiState.openCentralSyncNonce,
+                    onToggleCentralSync = viewModel::setCentralSyncEnabled,
+                    onSignInCentralSync = viewModel::signInCentralSync,
+                    onSignOutCentralSync = viewModel::signOutCentralSync,
+                    onSyncNowCentralSync = viewModel::syncNowCentralSync,
+                    onOpenFirstTimeSyncSetup = viewModel::openFirstTimeSyncSetup,
+                    onRunFirstTimeSyncSetup = viewModel::runFirstTimeSyncSetup,
+                    onDismissFirstTimeSyncSetup = viewModel::dismissFirstTimeSyncSetup,
+                    onResolveDuplicateNumber = viewModel::resolveDuplicateBillNumber,
+                    onKeepDuplicateAsIs = viewModel::keepDuplicateNumberAsIs,
                     isSyncing = uiState.isSyncing,
                     syncProgressText = uiState.syncProgressText,
                     lastSyncStatus = uiState.lastSyncStatus,

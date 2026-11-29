@@ -195,7 +195,7 @@ class LwwAndSyncStateTest {
             autoSyncEnabled = true,
             nextMemoNumber = 1055,
             nextOrderNumber = 122,
-            billExportLayout = BillExportLayout.MODERN,
+            billExportLayout = BillExportLayout.MODERN_RECEIPT,
             scanEngine = ScanEngine.OTHER_AI,
             upiVpa = "local@upi"
         )
@@ -215,7 +215,7 @@ class LwwAndSyncStateTest {
         assertEquals(true, merged.autoSyncEnabled)
         assertEquals(1055, merged.nextMemoNumber)
         assertEquals(122, merged.nextOrderNumber)
-        assertEquals(BillExportLayout.MODERN, merged.billExportLayout)
+        assertEquals(BillExportLayout.MODERN_RECEIPT, merged.billExportLayout)
         assertEquals(ScanEngine.OTHER_AI, merged.scanEngine)
     }
 

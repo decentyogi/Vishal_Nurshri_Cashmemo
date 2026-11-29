@@ -10,6 +10,10 @@
 -keep class com.vishalnursery.cashmemo.data.sync.** { *; }
 -dontwarn io.grpc.**
 -keep class io.grpc.** { *; }
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn com.google.j2objc.annotations.**
+-dontwarn org.checkerframework.**
+-dontwarn sun.misc.Unsafe
 
 # Retrofit
 -keepclassmembers,allowshrinking,allowobfuscation interface * {

@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
+    id("com.google.gms.google-services")
 }
 
 // Dynamic version injection from GitHub Actions environment variables for seamless in-place updates
@@ -111,6 +112,15 @@ dependencies {
 
     // Jetpack DataStore (Business Settings & Sync Preferences)
     implementation("androidx.datastore:datastore-preferences:1.1.2")
+
+    // Firebase (Optional Central Sync Engine: Firestore + Auth + Coroutines Task.await)
+    implementation(platform("com.google.firebase:firebase-bom:34.12.0"))
+    implementation("com.google.firebase:firebase-firestore")
+    implementation("com.google.firebase:firebase-auth")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+    // Firestore/gRPC pulls guava-android at runtime only (upgrading listenablefuture to empty stub);
+    // expose the same guava artifact on compile classpath so CameraX ListenableFuture compiles cleanly.
+    implementation("com.google.guava:guava:32.1.3-android")
 
     // Retrofit & OkHttp (Cashmemo_AI_Web Backend API Integration)
     implementation("com.squareup.retrofit2:retrofit:2.11.0")

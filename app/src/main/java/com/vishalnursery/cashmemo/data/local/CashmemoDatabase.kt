@@ -11,6 +11,7 @@ import com.vishalnursery.cashmemo.data.local.dao.MemoDao
 import com.vishalnursery.cashmemo.data.local.dao.NoteDao
 import com.vishalnursery.cashmemo.data.local.dao.PaymentDao
 import com.vishalnursery.cashmemo.data.local.dao.PlantRateDao
+import com.vishalnursery.cashmemo.data.local.dao.SyncDao
 import com.vishalnursery.cashmemo.data.local.dao.TodoDao
 import com.vishalnursery.cashmemo.data.local.entity.CashMemoEntity
 import com.vishalnursery.cashmemo.data.local.entity.CustomerEntity
@@ -19,6 +20,8 @@ import com.vishalnursery.cashmemo.data.local.entity.NoteEntity
 import com.vishalnursery.cashmemo.data.local.entity.PaymentAllocationEntity
 import com.vishalnursery.cashmemo.data.local.entity.PaymentEntity
 import com.vishalnursery.cashmemo.data.local.entity.PlantRateEntity
+import com.vishalnursery.cashmemo.data.local.entity.SyncMetaEntity
+import com.vishalnursery.cashmemo.data.local.entity.SyncOutboxEntity
 import com.vishalnursery.cashmemo.data.local.entity.TodoEntity
 
 @Database(
@@ -30,9 +33,11 @@ import com.vishalnursery.cashmemo.data.local.entity.TodoEntity
         PaymentEntity::class,
         PaymentAllocationEntity::class,
         NoteEntity::class,
-        TodoEntity::class
+        TodoEntity::class,
+        SyncOutboxEntity::class,
+        SyncMetaEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class CashmemoDatabase : RoomDatabase() {
@@ -42,6 +47,7 @@ abstract class CashmemoDatabase : RoomDatabase() {
     abstract fun paymentDao(): PaymentDao
     abstract fun noteDao(): NoteDao
     abstract fun todoDao(): TodoDao
+    abstract fun syncDao(): SyncDao
 
     companion object {
         @Volatile
@@ -125,13 +131,49 @@ abstract class CashmemoDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sync_outbox` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `entityType` TEXT NOT NULL,
+                        `entityId` TEXT NOT NULL,
+                        `op` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `attempts` INTEGER NOT NULL,
+                        `lastError` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_outbox_entityType_entityId` ON `sync_outbox` (`entityType`, `entityId`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sync_meta` (
+                        `entityType` TEXT NOT NULL,
+                        `entityId` TEXT NOT NULL,
+                        `localUpdatedAt` INTEGER NOT NULL,
+                        `serverUpdatedAt` INTEGER NOT NULL,
+                        `deleted` INTEGER NOT NULL,
+                        `pending` INTEGER NOT NULL,
+                        `numberState` TEXT NOT NULL,
+                        `claimOwner` TEXT NOT NULL,
+                        PRIMARY KEY(`entityType`, `entityId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_meta_numberState` ON `sync_meta` (`numberState`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_meta_pending` ON `sync_meta` (`pending`)")
+            }
+        }
+
         fun getInstance(context: Context): CashmemoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     CashmemoDatabase::class.java,
                     "vishal_cashmemo_db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build().also { INSTANCE = it }
             }
         }

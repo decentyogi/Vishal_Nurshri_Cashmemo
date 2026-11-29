@@ -1,17 +1,51 @@
 package com.vishalnursery.cashmemo
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import com.vishalnursery.cashmemo.data.local.CashmemoDatabase
 import com.vishalnursery.cashmemo.data.local.SettingsDataStore
 import com.vishalnursery.cashmemo.data.ocr.GeminiVisionService
 import com.vishalnursery.cashmemo.data.repository.CashmemoRepository
 import com.vishalnursery.cashmemo.data.repository.NotesRepository
+import com.vishalnursery.cashmemo.data.sync.SyncController
 
 class CashmemoApplication : Application() {
 
     val database by lazy { CashmemoDatabase.getInstance(this) }
     val settingsDataStore by lazy { SettingsDataStore(this) }
-    val repository by lazy { CashmemoRepository(database, settingsDataStore, this) }
-    val notesRepository by lazy { NotesRepository(database) }
+    val syncController by lazy { SyncController(this, database, settingsDataStore) }
+    val repository by lazy { CashmemoRepository(database, settingsDataStore, this, syncController) }
+    val notesRepository by lazy { NotesRepository(database, syncController) }
     val geminiVisionService by lazy { GeminiVisionService(this) }
+
+    private var startedActivityCount = 0
+
+    override fun onCreate() {
+        super.onCreate()
+        syncController.initialize()
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+            override fun onActivityStarted(activity: Activity) {
+                if (startedActivityCount == 0) {
+                    syncController.onAppForeground()
+                }
+                startedActivityCount++
+            }
+
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+
+            override fun onActivityStopped(activity: Activity) {
+                startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+                if (startedActivityCount == 0 && !activity.isChangingConfigurations) {
+                    syncController.onAppBackground()
+                }
+            }
+
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+    }
 }

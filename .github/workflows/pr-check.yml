@@ -4,6 +4,9 @@ on:
   pull_request:
     branches:
       - main
+  push:
+    branches:
+      - 'feature/**'
 
 permissions:
   contents: read
@@ -28,8 +31,21 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Run Unit Tests & Assemble Debug APK
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+      - name: Run Unit Tests, Assemble Debug APK & Verify Release Google Services
+        run: |
+          set -o pipefail
+          if ! gradle :app:testDebugUnitTest :app:assembleDebug :app:processReleaseGoogleServices --no-daemon --stacktrace 2>&1 | tee gradle-build.log; then
+            python3 -c "s=open('gradle-build.log',errors='replace').read(); errs=[l for l in s.splitlines() if l.startswith('e: ') or 'FAILURE:' in l or 'What went wrong:' in l or 'Execution failed' in l or 'FAILED' in l or 'Caused by:' in l]; idx=s.find('FAILURE:'); ctx=s[max(0,idx-1500):idx+700].splitlines() if idx!=-1 else s.splitlines()[-35:]; lines=(errs[:12]+['---']+ctx)[:40]; print('::error::'+' || '.join(lines))"
+            {
+              echo "### Gradle Failure Tail"
+              echo '```'
+              grep -nE "^e: |FAILURE:|What went wrong:|Execution failed|FAILED$" gradle-build.log | head -n 60 || true
+              echo "--- TAIL ---"
+              tail -n 100 gradle-build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4

@@ -14,6 +14,8 @@ import com.vishalnursery.cashmemo.data.local.entity.PaymentAllocationEntity
 import com.vishalnursery.cashmemo.data.local.entity.PaymentEntity
 import com.vishalnursery.cashmemo.data.local.entity.PaymentWithAllocations
 import com.vishalnursery.cashmemo.data.local.entity.PlantRateEntity
+import com.vishalnursery.cashmemo.data.local.entity.SyncMetaEntity
+import com.vishalnursery.cashmemo.data.local.entity.SyncOutboxEntity
 import com.vishalnursery.cashmemo.data.local.entity.TodoEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -39,6 +41,10 @@ interface MemoDao {
     @Transaction
     @Query("SELECT * FROM cash_memos ORDER BY createdAt DESC")
     suspend fun getEverythingOnce(): List<MemoWithItems>
+
+    @Transaction
+    @Query("SELECT * FROM cash_memos ORDER BY createdAt DESC")
+    fun observeEverything(): Flow<List<MemoWithItems>>
 
     @Transaction
     @Query("SELECT * FROM cash_memos WHERE memoType = 'ORDER' AND linkedMemoId = :memoId")
@@ -211,4 +217,90 @@ interface TodoDao {
 
     @Query("DELETE FROM todos WHERE id = :id")
     suspend fun deleteTodoById(id: String)
+}
+
+@Dao
+interface SyncDao {
+
+    @Query("SELECT COUNT(*) FROM sync_outbox")
+    fun observeOutboxCount(): Flow<Int>
+
+    @Query("SELECT * FROM sync_outbox ORDER BY createdAt ASC, id ASC")
+    suspend fun getOutboxOrdered(): List<SyncOutboxEntity>
+
+    @Query("SELECT * FROM sync_outbox WHERE entityType = :entityType AND entityId = :entityId ORDER BY id ASC")
+    suspend fun getOutboxForEntity(entityType: String, entityId: String): List<SyncOutboxEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOutbox(item: SyncOutboxEntity): Long
+
+    @Query("UPDATE sync_outbox SET attempts = :attempts, lastError = :lastError WHERE id = :id")
+    suspend fun updateOutboxAttempt(id: Long, attempts: Int, lastError: String)
+
+    @Query("DELETE FROM sync_outbox WHERE id = :id")
+    suspend fun deleteOutboxById(id: Long)
+
+    @Query("DELETE FROM sync_outbox WHERE entityType = :entityType AND entityId = :entityId")
+    suspend fun deleteOutboxForEntity(entityType: String, entityId: String)
+
+    @Query("DELETE FROM sync_outbox")
+    suspend fun clearOutbox()
+
+    @Query("SELECT * FROM sync_meta WHERE entityType = :entityType AND entityId = :entityId LIMIT 1")
+    suspend fun getMeta(entityType: String, entityId: String): SyncMetaEntity?
+
+    @Query("SELECT * FROM sync_meta WHERE entityType = :entityType")
+    suspend fun getMetasByType(entityType: String): List<SyncMetaEntity>
+
+    @Query("SELECT * FROM sync_meta WHERE entityType = 'BILL'")
+    fun observeAllBillMetas(): Flow<List<SyncMetaEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMeta(meta: SyncMetaEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMetas(metas: List<SyncMetaEntity>)
+
+    @Query("DELETE FROM sync_meta")
+    suspend fun clearAllMeta()
+
+    @Transaction
+    suspend fun enqueueOutboxAndBumpMeta(
+        entityType: String,
+        entityId: String,
+        op: String,
+        updatedAt: Long,
+        numberState: String,
+        deleted: Boolean,
+        claimOwner: String = ""
+    ) {
+        val existingQueue = getOutboxForEntity(entityType, entityId)
+        val hasPendingClaim = existingQueue.any { it.op == "CLAIM" }
+        val effectiveOp = if (op == "UPSERT" && hasPendingClaim) "CLAIM" else op
+
+        deleteOutboxForEntity(entityType, entityId)
+        insertOutbox(
+            SyncOutboxEntity(
+                entityType = entityType,
+                entityId = entityId,
+                op = effectiveOp,
+                createdAt = updatedAt
+            )
+        )
+
+        val prevMeta = getMeta(entityType, entityId)
+        val resolvedUpdatedAt = maxOf(prevMeta?.localUpdatedAt ?: 0L, updatedAt)
+        upsertMeta(
+            SyncMetaEntity(
+                entityType = entityType,
+                entityId = entityId,
+                localUpdatedAt = resolvedUpdatedAt,
+                serverUpdatedAt = prevMeta?.serverUpdatedAt ?: 0L,
+                deleted = deleted,
+                pending = true,
+                numberState = numberState,
+                claimOwner = claimOwner
+            )
+        )
+    }
 }

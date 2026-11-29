@@ -6,6 +6,14 @@
 -keep class com.vishalnursery.cashmemo.data.remote.dto.** { *; }
 -keep class com.vishalnursery.cashmemo.data.ocr.** { *; }
 -keep class com.vishalnursery.cashmemo.domain.model.** { *; }
+-keep class com.vishalnursery.cashmemo.domain.sync.** { *; }
+-keep class com.vishalnursery.cashmemo.data.sync.** { *; }
+-dontwarn io.grpc.**
+-keep class io.grpc.** { *; }
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn com.google.j2objc.annotations.**
+-dontwarn org.checkerframework.**
+-dontwarn sun.misc.Unsafe
 
 # Retrofit
 -keepclassmembers,allowshrinking,allowobfuscation interface * {

@@ -1,3 +1,9 @@
+@file:OptIn(
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class
+)
+
 package com.vishalnursery.cashmemo.ui.screens
 
 import androidx.activity.compose.BackHandler

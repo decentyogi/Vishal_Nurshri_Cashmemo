@@ -1,3 +1,8 @@
+@file:OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class
+)
+
 package com.vishalnursery.cashmemo.ui.previews
 
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +16,6 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.StickyNote2
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,13 +40,14 @@ import androidx.compose.ui.unit.dp
 import com.vishalnursery.cashmemo.domain.model.AppFontOption
 import com.vishalnursery.cashmemo.domain.model.AppFontScalePreset
 import com.vishalnursery.cashmemo.domain.model.AppearanceSettings
-import com.vishalnursery.cashmemo.domain.model.BillItem
 import com.vishalnursery.cashmemo.domain.model.BusinessSettings
 import com.vishalnursery.cashmemo.domain.model.CashMemo
 import com.vishalnursery.cashmemo.domain.model.CustomerProfile
 import com.vishalnursery.cashmemo.domain.model.DashboardStats
 import com.vishalnursery.cashmemo.domain.model.GeneralNote
 import com.vishalnursery.cashmemo.domain.model.MemoFilter
+import com.vishalnursery.cashmemo.domain.model.MemoItem
+import com.vishalnursery.cashmemo.domain.model.OrderFilter
 import com.vishalnursery.cashmemo.domain.model.OrderStats
 import com.vishalnursery.cashmemo.domain.model.PlantRate
 import com.vishalnursery.cashmemo.domain.sync.SyncConnectionState
@@ -61,8 +66,8 @@ import com.vishalnursery.cashmemo.ui.theme.CompactTokens
 import com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
 import com.vishalnursery.cashmemo.ui.viewmodel.AppDestination
-import com.vishalnursery.cashmemo.ui.viewmodel.CentralSyncUiState
 import com.vishalnursery.cashmemo.ui.viewmodel.NotesUiState
+import com.vishalnursery.cashmemo.ui.viewmodel.RateScanUiState
 
 private fun sampleAppearance(scale: Float, font: AppFontOption = AppFontOption.POPPINS): AppearanceSettings {
     return AppearanceSettings(
@@ -78,7 +83,6 @@ private fun sampleAppearance(scale: Float, font: AppFontOption = AppFontOption.P
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PreviewChromeShell(content: @Composable (Modifier) -> Unit) {
     val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
@@ -170,10 +174,10 @@ private fun PreviewHistoryFixture(modifier: Modifier = Modifier) {
         memoNumber = "1001",
         date = "01/12/2026",
         customerName = "Sample Customer",
-        totalPayable = 1250.0,
+        grandTotal = 1250.0,
         paidAmount = 750.0,
         balanceDue = 500.0,
-        items = listOf(BillItem(description = "Item A", quantity = 10, rate = 125.0, amount = 1250.0))
+        items = listOf(MemoItem(description = "Item A", quantity = 10.0, rate = 125.0))
     )
     HistoryDashboardScreen(
         memos = listOf(sampleMemo),
@@ -181,10 +185,12 @@ private fun PreviewHistoryFixture(modifier: Modifier = Modifier) {
         stats = DashboardStats(totalMemos = 1, totalSales = 1250.0, totalCollected = 750.0, totalPendingDues = 500.0),
         orderStats = OrderStats(),
         settings = BusinessSettings(),
+        historyTab = 0,
         searchQuery = "",
         selectedDate = "",
         activeFilter = MemoFilter.ALL,
-        activeOrderFilter = com.vishalnursery.cashmemo.domain.model.OrderFilter.ALL,
+        activeOrderFilter = OrderFilter.ALL,
+        onHistoryTabChange = {},
         onSearchQueryChange = {},
         onSelectedDateChange = {},
         onFilterChange = {},
@@ -215,6 +221,19 @@ private fun PreviewLedgerFixture(modifier: Modifier = Modifier) {
             PlantRate(id = "p1", name = "Sample Plant / नमूना पौधा", category = "Sample", wholesalePrice = 80.0, retailPrice = 100.0)
         ),
         settings = BusinessSettings(),
+        rateScan = RateScanUiState(),
+        onSelectScanEngine = {},
+        onSelectRateNameStyle = {},
+        onScanRateImage = {},
+        onOpenRatePaste = {},
+        onCloseRatePaste = {},
+        onUpdateRatePasteText = {},
+        onSubmitRatePaste = {},
+        onFileRatesParsed = {},
+        onDismissRateReview = {},
+        onConfirmRateImport = { _, _ -> },
+        onClearRateScanError = {},
+        onOpenSettings = {},
         onSaveCustomer = {},
         onReceivePayment = { _, _, _, _, _, _ -> },
         onDeletePayment = {},

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.vishalnursery.cashmemo.ui.components
 
 import androidx.compose.foundation.BorderStroke

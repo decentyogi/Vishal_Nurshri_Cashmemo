@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -125,11 +126,16 @@ import com.vishalnursery.cashmemo.domain.sync.NumberState
 import com.vishalnursery.cashmemo.domain.sync.SyncConnectionState
 import com.vishalnursery.cashmemo.domain.util.CustomerMatcher
 import com.vishalnursery.cashmemo.domain.util.IndianCurrencyFormatter
+import com.vishalnursery.cashmemo.ui.components.CompactCard
 import com.vishalnursery.cashmemo.ui.components.CompactTextField
 import com.vishalnursery.cashmemo.ui.components.LocalBottomOverlayInset
 import com.vishalnursery.cashmemo.ui.components.MemoNumberSyncStatusRow
 import com.vishalnursery.cashmemo.ui.components.RemoteMemoChangedBanner
+import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
+import com.vishalnursery.cashmemo.ui.components.SectionLabel
 import com.vishalnursery.cashmemo.ui.components.UpiQrDialog
+import com.vishalnursery.cashmemo.ui.theme.CompactTokens
+import com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
 import com.vishalnursery.cashmemo.ui.viewmodel.CentralSyncUiState
 import com.vishalnursery.cashmemo.ui.viewmodel.EditorUiState
@@ -499,29 +505,31 @@ fun ReviewEditorScreen(
         lastTierForCustomer(editorState.customerName, editorState.customerMobile)
     }
 
+    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+
     Column(modifier = modifier.fillMaxSize()) {
-        // --- 1. PINNED TOP HEADER (<= 56dp, doc type left + price tier right, 360dp-safe) ---
+        // --- 1. PINNED TOP HEADER (compact at normal scales, scale-safe wrapping at large scales) ---
         val canSwitchDocType = editorState.editingMemoId == null && editorState.deliveringOrderId.isNullOrBlank()
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 56.dp),
+                .heightIn(min = 48.dp),
             color = NurseryColors.PaperSurface,
             border = BorderStroke(1.dp, NurseryColors.OutlineSoft)
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // Left: Cash Memo | Order Memo
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = NurseryColors.CreamBackground,
                     border = BorderStroke(1.dp, NurseryColors.Maroon.copy(alpha = if (canSwitchDocType) 1f else 0.45f)),
-                    modifier = Modifier.height(36.dp)
+                    modifier = Modifier.heightIn(min = 34.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val cashBg by animateColorAsState(if (!editorState.isOrder) NurseryColors.Maroon else Color.Transparent, label = "cashBg")
@@ -531,38 +539,38 @@ fun ReviewEditorScreen(
 
                         Box(
                             modifier = Modifier
-                                .height(36.dp)
+                                .heightIn(min = 34.dp)
                                 .background(color = cashBg, shape = RoundedCornerShape(18.dp))
                                 .clickable(enabled = canSwitchDocType) {
                                     if (editorState.isOrder) onToggleMemoType(MemoType.CASH)
                                 }
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "Cash Memo",
                                 fontSize = 11.sp,
-                                maxLines = 1,
-                                softWrap = false,
+                                maxLines = if (isLargeScale) 2 else 1,
+                                softWrap = isLargeScale,
                                 fontWeight = if (!editorState.isOrder) FontWeight.Bold else FontWeight.Medium,
                                 color = cashText
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .height(36.dp)
+                                .heightIn(min = 34.dp)
                                 .background(color = orderBg, shape = RoundedCornerShape(18.dp))
                                 .clickable(enabled = canSwitchDocType) {
                                     if (!editorState.isOrder) onToggleMemoType(MemoType.ORDER)
                                 }
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "Order Memo",
                                 fontSize = 11.sp,
-                                maxLines = 1,
-                                softWrap = false,
+                                maxLines = if (isLargeScale) 2 else 1,
+                                softWrap = isLargeScale,
                                 fontWeight = if (editorState.isOrder) FontWeight.Bold else FontWeight.Medium,
                                 color = orderText
                             )
@@ -570,14 +578,12 @@ fun ReviewEditorScreen(
                     }
                 }
 
-                Spacer(Modifier.width(4.dp))
-
-                // Right: Retail | Wholesale Segmented Control (compact 360dp-safe)
+                // Right: Retail | Wholesale Segmented Control
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = NurseryColors.CreamBackground,
                     border = BorderStroke(1.dp, NurseryColors.Maroon),
-                    modifier = Modifier.height(36.dp)
+                    modifier = Modifier.heightIn(min = 34.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val retailBg by animateColorAsState(if (!editorState.isWholesaleMode) NurseryColors.Maroon else Color.Transparent, label = "retailBg")
@@ -587,34 +593,34 @@ fun ReviewEditorScreen(
 
                         Box(
                             modifier = Modifier
-                                .height(36.dp)
+                                .heightIn(min = 34.dp)
                                 .background(color = retailBg, shape = RoundedCornerShape(18.dp))
                                 .clickable { if (editorState.isWholesaleMode) onToggleWholesale(false) }
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "Retail",
                                 fontSize = 11.sp,
-                                maxLines = 1,
-                                softWrap = false,
+                                maxLines = if (isLargeScale) 2 else 1,
+                                softWrap = isLargeScale,
                                 fontWeight = if (!editorState.isWholesaleMode) FontWeight.Bold else FontWeight.Medium,
                                 color = retailText
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .height(36.dp)
+                                .heightIn(min = 34.dp)
                                 .background(color = wholesaleBg, shape = RoundedCornerShape(18.dp))
                                 .clickable { if (!editorState.isWholesaleMode) onToggleWholesale(true) }
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "Wholesale",
                                 fontSize = 11.sp,
-                                maxLines = 1,
-                                softWrap = false,
+                                maxLines = if (isLargeScale) 2 else 1,
+                                softWrap = isLargeScale,
                                 fontWeight = if (editorState.isWholesaleMode) FontWeight.Bold else FontWeight.Medium,
                                 color = wholesaleText
                             )
@@ -645,7 +651,7 @@ fun ReviewEditorScreen(
             }
         }
 
-        // --- 2. SCROLLABLE CONTENT ---
+        // --- 2. SCROLLABLE CONTENT (History compact list rhythm: 10dp x 8dp, 8dp card spacing) ---
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -655,8 +661,11 @@ fun ReviewEditorScreen(
                     scrollViewportHeightPx = coords.size.height.toFloat()
                 }
                 .verticalScroll(scrollState)
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(
+                    horizontal = CompactTokens.ListHorizontalPadding,
+                    vertical = CompactTokens.ListVerticalPadding
+                ),
+            verticalArrangement = Arrangement.spacedBy(CompactTokens.ListItemSpacing)
         ) {
             RemoteMemoChangedBanner(
                 banner = editorState.remoteChangeBanner,
@@ -666,102 +675,112 @@ fun ReviewEditorScreen(
 
             // Collapsible OCR Source Card when created from Camera/Gallery Scan
             if (editorState.rawOcrText.isNotBlank()) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = NurseryColors.BotanicalGreenLight),
-                    border = BorderStroke(1.dp, NurseryColors.BotanicalGreen.copy(alpha = 0.3f))
+                CompactCard(
+                    containerColor = NurseryColors.BotanicalGreenLight,
+                    borderColor = NurseryColors.BotanicalGreen.copy(alpha = 0.3f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showRawOcr = !showRawOcr },
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Scanned AI / OCR Reference (Tap to inspect)",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = NurseryColors.BotanicalGreen,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Icon(
-                                imageVector = if (showRawOcr) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null,
-                                tint = NurseryColors.BotanicalGreen
-                            )
-                        }
-                        AnimatedVisibility(visible = showRawOcr) {
-                            Text(
-                                text = editorState.rawOcrText,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                modifier = Modifier.padding(top = 8.dp)
-                            )
-                        }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showRawOcr = !showRawOcr },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Scanned AI / OCR Reference (Tap to inspect)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = NurseryColors.BotanicalGreen,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = if (showRawOcr) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = NurseryColors.BotanicalGreen
+                        )
+                    }
+                    AnimatedVisibility(visible = showRawOcr) {
+                        Text(
+                            text = editorState.rawOcrText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
                     }
                 }
             }
 
             // Memo Number & Date Card
-            Card(
-                colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
-                border = BorderStroke(1.dp, NurseryColors.OutlineSoft)
+            CompactCard(
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (editorState.editingMemoId != null || !editorState.deliveringOrderId.isNullOrBlank()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = when {
-                                    !editorState.deliveringOrderId.isNullOrBlank() -> "Delivering Order -> Cash Memo"
-                                    editorState.isOrder -> "Editing Order #${editorState.memoNumber}"
-                                    else -> "Editing Memo #${editorState.memoNumber}"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = NurseryColors.Maroon
-                            )
-                        }
+                        Text(
+                            text = when {
+                                !editorState.deliveringOrderId.isNullOrBlank() -> "Delivering Order -> Cash Memo"
+                                editorState.isOrder -> "Editing Order #${editorState.memoNumber}"
+                                else -> "Editing Memo #${editorState.memoNumber}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = NurseryColors.Maroon
+                        )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    if (isLargeScale) {
                         CompactTextField(
                             value = editorState.memoNumber,
                             onValueChange = onUpdateMemoNumber,
-                            label = {
-                                Text(
-                                    if (editorState.isOrder) "Order #" else "Memo #",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
+                            label = { Text(if (editorState.isOrder) "Order #" else "Memo #") },
                             singleLine = true,
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
                                 .focusRequester(memoNumberFocusRequester)
                         )
                         CompactTextField(
                             value = editorState.date,
                             onValueChange = onUpdateDate,
-                            label = {
-                                Text(
-                                    if (editorState.isOrder) "Order Date" else "Date (DD/MM/YYYY)",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
+                            label = { Text(if (editorState.isOrder) "Order Date" else "Date (DD/MM/YYYY)") },
                             singleLine = true,
-                            modifier = Modifier.weight(1.3f)
+                            modifier = Modifier.fillMaxWidth()
                         )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CompactTextField(
+                                value = editorState.memoNumber,
+                                onValueChange = onUpdateMemoNumber,
+                                label = {
+                                    Text(
+                                        if (editorState.isOrder) "Order #" else "Memo #",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(memoNumberFocusRequester)
+                            )
+                            CompactTextField(
+                                value = editorState.date,
+                                onValueChange = onUpdateDate,
+                                label = {
+                                    Text(
+                                        if (editorState.isOrder) "Order Date" else "Date (DD/MM/YYYY)",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                singleLine = true,
+                                modifier = Modifier.weight(1.3f)
+                            )
+                        }
                     }
                     if (centralSync.syncEnabled) {
                         val liveNext = if (editorState.isOrder) {
@@ -836,16 +855,19 @@ fun ReviewEditorScreen(
                         }
 
                         if (editorState.editingMemoId != null) {
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 OrderStatus.entries.forEach { status ->
                                     FilterChip(
                                         selected = editorState.orderStatus == status,
                                         onClick = { onUpdateOrderStatus(status) },
-                                        label = { Text(status.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) },
-                                        modifier = Modifier.weight(1f)
+                                        label = { Text(status.label, style = MaterialTheme.typography.labelSmall) },
+                                        modifier = Modifier
+                                            .weight(1f, fill = true)
+                                            .defaultMinSize(minWidth = 88.dp)
                                     )
                                 }
                             }
@@ -855,20 +877,13 @@ fun ReviewEditorScreen(
             }
 
             // Customer / Party Section
-            Card(
-                colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
-                border = BorderStroke(1.dp, NurseryColors.OutlineSoft)
+            CompactCard(
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "CUSTOMER / PARTY DETAILS",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = NurseryColors.Maroon
-                    )
+                    SectionLabel(text = "CUSTOMER / PARTY DETAILS")
 
                     // Customer / Nursery Name with Trailing "+ Add" / "Ledger" Pill
                     CompactTextField(
@@ -893,10 +908,10 @@ fun ReviewEditorScreen(
                                     border = BorderStroke(1.dp, NurseryColors.BotanicalGreen),
                                     modifier = Modifier
                                         .padding(end = 4.dp)
-                                        .height(28.dp)
+                                        .heightIn(min = 28.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
@@ -924,11 +939,11 @@ fun ReviewEditorScreen(
                                     ),
                                     modifier = Modifier
                                         .padding(end = 4.dp)
-                                        .height(28.dp)
+                                        .heightIn(min = 28.dp)
                                         .clickable(enabled = canAddCustomer, onClick = onAddCustomerToLedger)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
@@ -966,43 +981,46 @@ fun ReviewEditorScreen(
                         ) {
                             Column(modifier = Modifier.padding(6.dp)) {
                                 customerMatches.forEach { match ->
-                                    Row(
+                                    ScaleSafeSplitRow(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable { onSelectCustomer(match) }
                                             .padding(horizontal = 8.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "${match.name} (${match.phoneNumber})",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        if (match.outstandingBalance > 0.009) {
+                                        leading = {
                                             Text(
-                                                text = "Due: ${IndianCurrencyFormatter.formatInr(match.outstandingBalance)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = NurseryColors.DueRed
+                                                text = "${match.name} (${match.phoneNumber})",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f)
                                             )
+                                        },
+                                        trailing = {
+                                            if (match.outstandingBalance > 0.009) {
+                                                Text(
+                                                    text = "Due: ${IndianCurrencyFormatter.formatInr(match.outstandingBalance)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = NurseryColors.DueRed
+                                                )
+                                            }
                                         }
-                                    }
+                                    )
                                 }
                             }
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (isLargeScale) {
                         CompactTextField(
                             value = editorState.customerMobile,
                             onValueChange = onUpdateCustomerMobile,
-                            label = { Text("Mobile", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            label = { Text("Mobile") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Phone,
                                 imeAction = ImeAction.Next
                             ),
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
                                 .onFocusChanged { focusState ->
                                     if (!focusState.isFocused) {
                                         onCustomerFieldFocusLost()
@@ -1012,7 +1030,7 @@ fun ReviewEditorScreen(
                         CompactTextField(
                             value = editorState.customerAddress,
                             onValueChange = onUpdateCustomerAddress,
-                            label = { Text("Address / Village", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            label = { Text("Address / Village") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
                                 capitalization = KeyboardCapitalization.Words,
@@ -1023,8 +1041,44 @@ fun ReviewEditorScreen(
                                 textAlign = TextAlign.Center,
                                 color = NurseryColors.InkDark
                             ),
-                            modifier = Modifier.weight(1.3f)
+                            modifier = Modifier.fillMaxWidth()
                         )
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CompactTextField(
+                                value = editorState.customerMobile,
+                                onValueChange = onUpdateCustomerMobile,
+                                label = { Text("Mobile", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Phone,
+                                    imeAction = ImeAction.Next
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onFocusChanged { focusState ->
+                                        if (!focusState.isFocused) {
+                                            onCustomerFieldFocusLost()
+                                        }
+                                    }
+                            )
+                            CompactTextField(
+                                value = editorState.customerAddress,
+                                onValueChange = onUpdateCustomerAddress,
+                                label = { Text("Address / Village", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Words,
+                                    imeAction = ImeAction.Next
+                                ),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 15.sp,
+                                    textAlign = TextAlign.Center,
+                                    color = NurseryColors.InkDark
+                                ),
+                                modifier = Modifier.weight(1.3f)
+                            )
+                        }
                     }
 
                     // Warning line if bill has dues and customer is not in ledger
@@ -1040,77 +1094,68 @@ fun ReviewEditorScreen(
                 }
             }
 
-            // Line Items Section (Collapsible rows on large bills)
-            Card(
-                colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
-                border = BorderStroke(1.dp, NurseryColors.OutlineSoft)
+            // Line Items Section (Compact card matching History density + collapsible rows)
+            CompactCard(
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "ITEMS / PLANTS (${editorState.items.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = NurseryColors.Maroon,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (editorState.items.size > 1) {
-                                Surface(
-                                    onClick = {
-                                        isReorderMode = !isReorderMode
-                                        draggedItemId = null
-                                        dragOffsetY = 0f
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (isReorderMode) NurseryColors.Maroon else NurseryColors.MaroonLight,
-                                    border = BorderStroke(1.dp, NurseryColors.Maroon.copy(alpha = 0.45f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ScaleSafeSplitRow(
+                        leading = {
+                            SectionLabel(
+                                text = "ITEMS / PLANTS (${editorState.items.size})",
+                                modifier = Modifier.weight(1f)
+                            )
+                        },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (editorState.items.size > 1) {
+                                    Surface(
+                                        onClick = {
+                                            isReorderMode = !isReorderMode
+                                            draggedItemId = null
+                                            dragOffsetY = 0f
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isReorderMode) NurseryColors.Maroon else NurseryColors.MaroonLight,
+                                        border = BorderStroke(1.dp, NurseryColors.Maroon.copy(alpha = 0.45f))
                                     ) {
-                                        Icon(
-                                            imageVector = if (isReorderMode) Icons.Default.Check else Icons.Default.SwapVert,
-                                            contentDescription = if (isReorderMode) "Done reordering" else "Reorder rows",
-                                            tint = if (isReorderMode) Color.White else NurseryColors.Maroon,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = if (isReorderMode) "Done" else "Reorder",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isReorderMode) Color.White else NurseryColors.Maroon,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isReorderMode) Icons.Default.Check else Icons.Default.SwapVert,
+                                                contentDescription = if (isReorderMode) "Done reordering" else "Reorder rows",
+                                                tint = if (isReorderMode) Color.White else NurseryColors.Maroon,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (isReorderMode) "Done" else "Reorder",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isReorderMode) Color.White else NurseryColors.Maroon
+                                            )
+                                        }
                                     }
                                 }
+                                Text(
+                                    text = IndianCurrencyFormatter.formatInr(calc.subtotal, settings.currencySymbol),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = NurseryColors.BotanicalGreen,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
-                            Text(
-                                text = IndianCurrencyFormatter.formatInr(calc.subtotal, settings.currencySymbol),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = NurseryColors.BotanicalGreen,
-                                maxLines = 1,
-                                softWrap = false
-                            )
                         }
-                    }
+                    )
 
                     editorState.items.forEachIndexed { index, item ->
                         key(item.id) {
@@ -1136,7 +1181,7 @@ fun ReviewEditorScreen(
                                     shadowElevation = if (isDragging) 6.dp else 0.dp,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp)
+                                        .heightIn(min = 48.dp)
                                         .graphicsLayer {
                                             if (isDragging) {
                                                 translationY = dragOffsetY
@@ -1230,7 +1275,7 @@ fun ReviewEditorScreen(
                                 }
                             }
                         } else if (!isExpanded) {
-                            // Inactive row collapsed to single compact line
+                            // Inactive row collapsed to single compact line (scales safely when large)
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = NurseryColors.CreamBackground,
@@ -1239,71 +1284,84 @@ fun ReviewEditorScreen(
                                     .fillMaxWidth()
                                     .clickable { expandedItemId = item.id }
                             ) {
-                                Row(
+                                val iconActionSize = if (isLargeScale) CompactTokens.ScaledIconButtonSize else 40.dp
+                                ScaleSafeSplitRow(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(4.dp),
-                                        color = NurseryColors.MaroonLight
-                                    ) {
-                                        Text(
-                                            text = "#${index + 1}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = NurseryColors.Maroon,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = item.description.ifBlank { "Untitled Item" },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = "${formatCleanNumber(item.quantity, blankIfZero = false)} × ${formatCleanNumber(item.rate, blankIfZero = true)} = ₹${formatCleanNumber(item.amount, blankIfZero = false)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        color = NurseryColors.InkDark
-                                    )
-                                    IconButton(
-                                        onClick = { onCloneItemRow(index) },
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.ContentCopy,
-                                            contentDescription = "Clone Row",
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (expandedItemId == item.id) {
-                                                expandedItemId = editorState.items.getOrNull(index + 1)?.id
-                                                    ?: editorState.items.getOrNull(index - 1)?.id
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    leading = {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = NurseryColors.MaroonLight
+                                            ) {
+                                                Text(
+                                                    text = "#${index + 1}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = NurseryColors.Maroon,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
                                             }
-                                            if (editorState.items.size <= 1) {
-                                                pendingExpandNewRow = true
+                                            Text(
+                                                text = item.description.ifBlank { "Untitled Item" },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = if (isLargeScale) 2 else 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    },
+                                    trailing = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "${formatCleanNumber(item.quantity, blankIfZero = false)} × ${formatCleanNumber(item.rate, blankIfZero = true)} = ₹${formatCleanNumber(item.amount, blankIfZero = false)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                color = NurseryColors.InkDark
+                                            )
+                                            IconButton(
+                                                onClick = { onCloneItemRow(index) },
+                                                modifier = Modifier.size(iconActionSize)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.ContentCopy,
+                                                    contentDescription = "Clone Row",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
                                             }
-                                            onRemoveItemRow(index)
-                                        },
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Delete,
-                                            contentDescription = "Delete Row",
-                                            tint = NurseryColors.DueRed,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                            IconButton(
+                                                onClick = {
+                                                    if (expandedItemId == item.id) {
+                                                        expandedItemId = editorState.items.getOrNull(index + 1)?.id
+                                                            ?: editorState.items.getOrNull(index - 1)?.id
+                                                    }
+                                                    if (editorState.items.size <= 1) {
+                                                        pendingExpandNewRow = true
+                                                    }
+                                                    onRemoveItemRow(index)
+                                                },
+                                                modifier = Modifier.size(iconActionSize)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Delete,
+                                                    contentDescription = "Delete Row",
+                                                    tint = NurseryColors.DueRed,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
                                     }
-                                }
+                                )
                             }
                         } else {
                             // Active expanded card
@@ -1710,27 +1768,20 @@ fun ReviewEditorScreen(
                 }
             }
 
-            // Totals & Settlement Section
-            Card(
+            // Totals & Settlement Section (Compact card matching History density + scale safety)
+            CompactCard(
                 modifier = Modifier.bringIntoViewRequester(totalsBringIntoViewRequester),
-                colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
-                border = BorderStroke(1.dp, NurseryColors.OutlineSoft)
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "TOTALS & SETTLEMENT",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = NurseryColors.Maroon
-                    )
+                    SectionLabel(text = "TOTALS & SETTLEMENT")
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         CompactTextField(
                             value = editorState.discountText,
@@ -1738,7 +1789,9 @@ fun ReviewEditorScreen(
                             label = { Text("Discount", maxLines = 1) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1.2f)
+                            modifier = Modifier
+                                .weight(1.2f, fill = true)
+                                .defaultMinSize(minWidth = 96.dp)
                         )
 
                         Surface(
@@ -1781,29 +1834,51 @@ fun ReviewEditorScreen(
                             label = { Text("Tax %", maxLines = 1) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f, fill = true)
+                                .defaultMinSize(minWidth = 84.dp)
                         )
                     }
 
                     if (!editorState.isOrder) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (isLargeScale) {
                             CompactTextField(
                                 value = editorState.previousDuesText,
                                 onValueChange = onUpdatePreviousDues,
-                                label = { Text("Previous Dues", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                label = { Text("Previous Dues") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.fillMaxWidth()
                             )
 
                             CompactTextField(
                                 value = editorState.paidAmountText,
                                 onValueChange = onUpdatePaidAmount,
-                                label = { Text("Paid (blank = full)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                label = { Text("Paid (blank = full)") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.fillMaxWidth()
                             )
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CompactTextField(
+                                    value = editorState.previousDuesText,
+                                    onValueChange = onUpdatePreviousDues,
+                                    label = { Text("Previous Dues", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                CompactTextField(
+                                    value = editorState.paidAmountText,
+                                    onValueChange = onUpdatePaidAmount,
+                                    label = { Text("Paid (blank = full)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     } else {
                         CompactTextField(
@@ -1816,14 +1891,20 @@ fun ReviewEditorScreen(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         val methodOptions = if (editorState.isOrder) listOf("Cash", "Online") else listOf("Cash", "Online", "Credit")
                         methodOptions.forEach { method ->
                             FilterChip(
                                 selected = editorState.paymentMethod.equals(method, ignoreCase = true),
                                 onClick = { onUpdatePaymentMethod(method) },
                                 label = { Text(method, style = MaterialTheme.typography.labelMedium) },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f, fill = true)
+                                    .defaultMinSize(minWidth = 84.dp)
                             )
                         }
                     }
@@ -1912,7 +1993,7 @@ fun ReviewEditorScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 64.dp)
+                    .heightIn(min = 56.dp)
                     .onSizeChanged { size ->
                         if (!isKeyboardOpen) {
                             bottomOverlayInset.value = with(density) { size.height.toDp() }
@@ -1921,96 +2002,101 @@ fun ReviewEditorScreen(
                 color = NurseryColors.PaperSurface,
                 border = BorderStroke(1.dp, NurseryColors.OutlineSoft)
             ) {
-                Row(
+                ScaleSafeSplitRow(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Left: Total Payable & Due, tapping scrolls to totals card
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable {
-                                coroutineScope.launch {
-                                    totalsBringIntoViewRequester.bringIntoView()
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    leading = {
+                        // Left: Total Payable & Due, tapping scrolls to totals card (never ellipsize amounts!)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    coroutineScope.launch {
+                                        totalsBringIntoViewRequester.bringIntoView()
+                                    }
                                 }
-                            }
-                    ) {
-                        if (editorState.isOrder) {
-                            Text(
-                                text = "Total: ${IndianCurrencyFormatter.formatInr(calc.totalPayable, settings.currencySymbol)} • Adv: ${IndianCurrencyFormatter.formatInr(calc.effectivePaid, settings.currencySymbol)}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = NurseryColors.DarkInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (calc.totalPayable > 0.009) {
+                        ) {
+                            if (editorState.isOrder) {
                                 Text(
-                                    text = "Bal: ${IndianCurrencyFormatter.formatInr(calc.balanceDue, settings.currencySymbol)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (calc.balanceDue > 0.009) NurseryColors.DueRed else NurseryColors.BotanicalGreen,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = "Total: ${IndianCurrencyFormatter.formatInr(calc.totalPayable, settings.currencySymbol)} • Adv: ${IndianCurrencyFormatter.formatInr(calc.effectivePaid, settings.currencySymbol)}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = NurseryColors.DarkInk,
+                                    maxLines = 2
                                 )
-                            }
-                        } else {
-                            Text(
-                                text = "Total: ${IndianCurrencyFormatter.formatInr(calc.totalPayable, settings.currencySymbol)}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = NurseryColors.DarkInk
-                            )
-                            if (calc.totalPayable > 0.009) {
-                                if (calc.balanceDue > 0.009) {
+                                if (calc.totalPayable > 0.009) {
                                     Text(
-                                        text = "Due: ${IndianCurrencyFormatter.formatInr(calc.balanceDue, settings.currencySymbol)}",
+                                        text = "Bal: ${IndianCurrencyFormatter.formatInr(calc.balanceDue, settings.currencySymbol)}",
                                         style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
-                                        color = NurseryColors.DueRed
+                                        color = if (calc.balanceDue > 0.009) NurseryColors.DueRed else NurseryColors.BotanicalGreen,
+                                        maxLines = 2
                                     )
-                                } else {
-                                    Text(
-                                        text = "Fully Paid",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = NurseryColors.BotanicalGreen
-                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "Total: ${IndianCurrencyFormatter.formatInr(calc.totalPayable, settings.currencySymbol)}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = NurseryColors.DarkInk,
+                                    maxLines = 2
+                                )
+                                if (calc.totalPayable > 0.009) {
+                                    if (calc.balanceDue > 0.009) {
+                                        Text(
+                                            text = "Due: ${IndianCurrencyFormatter.formatInr(calc.balanceDue, settings.currencySymbol)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NurseryColors.DueRed,
+                                            maxLines = 2
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Fully Paid",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = NurseryColors.BotanicalGreen
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
-
-                    // Right: Save & Primary Share
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { onSaveMemo(false) },
-                            enabled = !editorState.isSavingMemo,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    },
+                    trailing = {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Save", fontWeight = FontWeight.Bold)
-                        }
+                            OutlinedButton(
+                                onClick = { onSaveMemo(false) },
+                                enabled = !editorState.isSavingMemo,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.heightIn(min = 38.dp)
+                            ) {
+                                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Save", fontWeight = FontWeight.Bold)
+                            }
 
-                        Button(
-                            onClick = { showShareSheet = true },
-                            enabled = !editorState.isSavingMemo,
-                            colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Share", fontWeight = FontWeight.Bold)
+                            Button(
+                                onClick = { showShareSheet = true },
+                                enabled = !editorState.isSavingMemo,
+                                colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                modifier = Modifier.heightIn(min = 38.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Share", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
-                }
+                )
             }
         }
     }
@@ -2023,23 +2109,25 @@ private fun SummaryRow(
     valueColor: Color = NurseryColors.InkDark,
     isBold: Boolean = false
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
-            style = if (isBold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium
-        )
-        Text(
-            text = value,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = if (isBold) FontWeight.ExtraBold else FontWeight.SemiBold,
-            color = valueColor,
-            style = if (isBold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium
-        )
-    }
+    ScaleSafeSplitRow(
+        leading = {
+            Text(
+                text = label,
+                fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
+                style = if (isBold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
+        },
+        trailing = {
+            Text(
+                text = value,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = if (isBold) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = valueColor,
+                style = if (isBold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium
+            )
+        }
+    )
 }
 
 private fun formatCleanNumber(value: Double, blankIfZero: Boolean): String {

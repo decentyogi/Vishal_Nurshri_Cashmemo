@@ -45,13 +45,20 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.vishalnursery.cashmemo.data.local.AppearancePreferencesStore
+import com.vishalnursery.cashmemo.domain.model.AppFontOption
+import com.vishalnursery.cashmemo.domain.model.AppFontScalePreset
+import com.vishalnursery.cashmemo.domain.model.AppearanceSettings
 import com.vishalnursery.cashmemo.ui.components.BillDocumentRenderer
 import com.vishalnursery.cashmemo.ui.components.CashmemoPrintHelper
 import com.vishalnursery.cashmemo.ui.components.LocalBottomOverlayInset
@@ -61,6 +68,7 @@ import com.vishalnursery.cashmemo.ui.components.ShareExportHelper
 import com.vishalnursery.cashmemo.ui.components.SyncStatusChip
 import com.vishalnursery.cashmemo.ui.components.TakenNumberDialog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.vishalnursery.cashmemo.ui.screens.CatalogLedgerScreen
 import com.vishalnursery.cashmemo.ui.screens.HistoryDashboardScreen
@@ -69,6 +77,8 @@ import com.vishalnursery.cashmemo.ui.screens.ReviewEditorScreen
 import com.vishalnursery.cashmemo.ui.screens.ScannerScreen
 import com.vishalnursery.cashmemo.ui.screens.SettingsScreen
 import com.vishalnursery.cashmemo.ui.theme.CashmemoTheme
+import com.vishalnursery.cashmemo.ui.theme.CompactTokens
+import com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
 import com.vishalnursery.cashmemo.ui.viewmodel.AppDestination
 import com.vishalnursery.cashmemo.ui.viewmodel.CashmemoViewModel
@@ -82,14 +92,23 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as CashmemoApplication
         setContent {
-            CashmemoTheme {
+            val appearance by app.appearancePreferencesStore.appearanceState.collectAsState()
+            val customTypeface by app.appearancePreferencesStore.customTypeface.collectAsState()
+            CashmemoTheme(
+                appearance = appearance,
+                customTypeface = customTypeface
+            ) {
                 val viewModel: CashmemoViewModel = viewModel(
                     factory = CashmemoViewModel.Factory(app.repository, app.geminiVisionService, app.syncController)
                 )
                 val notesViewModel: NotesViewModel = viewModel(
                     factory = NotesViewModel.Factory(app.notesRepository)
                 )
-                CashmemoAppRoot(viewModel = viewModel, notesViewModel = notesViewModel)
+                CashmemoAppRoot(
+                    viewModel = viewModel,
+                    notesViewModel = notesViewModel,
+                    appearanceStore = app.appearancePreferencesStore
+                )
             }
         }
     }
@@ -99,13 +118,27 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun CashmemoAppRoot(
     viewModel: CashmemoViewModel,
-    notesViewModel: NotesViewModel
+    notesViewModel: NotesViewModel,
+    appearanceStore: AppearancePreferencesStore
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val notesUiState by notesViewModel.uiState.collectAsState()
+    val appearance by appearanceStore.appearanceState.collectAsState()
+    val customTypeface by appearanceStore.customTypeface.collectAsState()
+    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val bottomOverlayInset = remember { mutableStateOf(0.dp) }
     val context = LocalContext.current
+
+    LaunchedEffect(appearanceStore) {
+        appearanceStore.consumePendingStartupMessage()?.let { msg ->
+            snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+        }
+        appearanceStore.messages.collect { msg ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+        }
+    }
 
     LaunchedEffect(notesViewModel) {
         notesViewModel.messages.collect { msg ->
@@ -259,6 +292,7 @@ fun CashmemoAppRoot(
             },
             containerColor = NurseryColors.CreamBackground,
             topBar = {
+                val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
                 TopAppBar(
                     title = {
                         Column {
@@ -266,12 +300,16 @@ fun CashmemoAppRoot(
                                 text = uiState.settings.shopNameHindi,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Black,
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${uiState.settings.shopNameEnglish} • Cashmemo AI",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.85f)
+                                color = Color.White.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     },
@@ -285,6 +323,7 @@ fun CashmemoAppRoot(
                             connection = uiState.centralSync.connection,
                             status = uiState.centralSync.status,
                             onClick = viewModel::openCentralSyncSettings,
+                            iconOnly = isLargeScale,
                             modifier = Modifier.padding(end = 2.dp)
                         )
                         IconButton(onClick = { viewModel.navigateTo(AppDestination.SETTINGS) }) {
@@ -301,12 +340,21 @@ fun CashmemoAppRoot(
                             onClick = { viewModel.navigateTo(destination) },
                             icon = { Icon(icon, contentDescription = destination.label) },
                             label = {
-                                Text(
-                                    text = destination.label,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                val currentDensity = LocalDensity.current
+                                val cappedDensity = remember(currentDensity) {
+                                    Density(
+                                        density = currentDensity.density,
+                                        fontScale = currentDensity.fontScale.coerceAtMost(CompactTokens.LARGE_SCALE_THRESHOLD)
+                                    )
+                                }
+                                CompositionLocalProvider(LocalDensity provides cappedDensity) {
+                                    Text(
+                                        text = destination.label,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         )
                     }
@@ -473,6 +521,34 @@ fun CashmemoAppRoot(
 
                 AppDestination.SETTINGS -> SettingsScreen(
                     settings = uiState.settings,
+                    appearance = appearance,
+                    customTypeface = customTypeface,
+                    onSelectScalePreset = { preset ->
+                        scope.launch { appearanceStore.setScalePreset(preset) }
+                    },
+                    onChangeCustomScale = { scale ->
+                        scope.launch { appearanceStore.setCustomScale(scale) }
+                    },
+                    onSelectFontOption = { option ->
+                        scope.launch { appearanceStore.selectFontOption(option) }
+                    },
+                    onImportCustomFont = { uri ->
+                        scope.launch {
+                            appearanceStore.importCustomFont(uri).onFailure { err ->
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                snackbarHostState.showSnackbar(
+                                    err.localizedMessage ?: context.getString(R.string.appearance_custom_font_pick_failed),
+                                    duration = SnackbarDuration.Short
+                                )
+                            }
+                        }
+                    },
+                    onRemoveCustomFont = {
+                        scope.launch { appearanceStore.removeCustomFont() }
+                    },
+                    onResetAppearance = {
+                        scope.launch { appearanceStore.resetToDefault() }
+                    },
                     centralSync = uiState.centralSync,
                     openCentralSyncNonce = uiState.openCentralSyncNonce,
                     onToggleCentralSync = viewModel::setCentralSyncEnabled,

@@ -204,10 +204,10 @@ fun AiPasteSheet(
                         }
                     }
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Button(
                             onClick = {
@@ -220,7 +220,7 @@ fun AiPasteSheet(
                                 containerColor = if (isCopied) NurseryColors.GreenHeader else NurseryColors.Maroon
                             ),
                             shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.height(44.dp)
+                            modifier = Modifier.heightIn(min = 44.dp)
                         ) {
                             Icon(
                                 if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
@@ -234,7 +234,7 @@ fun AiPasteSheet(
                         OutlinedButton(
                             onClick = { showPromptPreview = !showPromptPreview },
                             shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.height(44.dp)
+                            modifier = Modifier.heightIn(min = 44.dp)
                         ) {
                             Text(if (showPromptPreview) "Hide Prompt" else "Preview Prompt")
                             Spacer(Modifier.width(4.dp))
@@ -324,7 +324,7 @@ fun AiPasteSheet(
                                 enabled = !imageUri.isNullOrBlank(),
                                 colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
                                 shape = RoundedCornerShape(20.dp),
-                                modifier = Modifier.height(44.dp)
+                                modifier = Modifier.heightIn(min = 44.dp)
                             ) {
                                 Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -345,9 +345,10 @@ fun AiPasteSheet(
             // Step 3: Paste the AI's reply
             StepContainer(stepNumber = 3, title = "Paste the AI's reply") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         OutlinedButton(
                             onClick = {
@@ -357,7 +358,7 @@ fun AiPasteSheet(
                                 if (text.isNotBlank()) onPastedTextChanged(text)
                             },
                             shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.height(38.dp)
+                            modifier = Modifier.heightIn(min = 38.dp)
                         ) {
                             Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
@@ -368,7 +369,7 @@ fun AiPasteSheet(
                             OutlinedButton(
                                 onClick = { onPastedTextChanged("") },
                                 shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.height(38.dp)
+                                modifier = Modifier.heightIn(min = 38.dp)
                             ) {
                                 Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -421,7 +422,7 @@ fun AiPasteSheet(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Text(submitLabel, fontWeight = FontWeight.Bold)
                     }

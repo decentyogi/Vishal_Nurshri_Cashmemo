@@ -106,4 +106,27 @@
     <string name="sync_number_picker_title">Choose new number</string>
     <string name="sync_number_picker_label">New number (next free #%1$d)</string>
     <string name="sync_number_picker_save">Update number</string>
+
+    <!-- Device-local Appearance Settings -->
+    <string name="appearance_title">Appearance</string>
+    <string name="appearance_device_local_note">Applies to this phone only.</string>
+    <string name="appearance_text_size_label">Text size</string>
+    <string name="appearance_custom_size_label">Custom size: %1$d%%</string>
+    <string name="appearance_decrease_size_desc">Decrease text size</string>
+    <string name="appearance_increase_size_desc">Increase text size</string>
+    <string name="appearance_font_label">App font</string>
+    <string name="appearance_pick_custom_font">Custom font…</string>
+    <string name="appearance_replace_custom_font">Change file</string>
+    <string name="appearance_remove_custom_font">Remove custom font</string>
+    <string name="appearance_custom_font_devanagari_hint">Hindi letters will use the default font</string>
+    <string name="appearance_custom_font_saved_label">File: %1$s</string>
+    <string name="appearance_custom_font_pick_failed">Could not load that font file.</string>
+    <string name="appearance_preview_title">Live preview</string>
+    <string name="appearance_preview_shop_hindi_fallback">नर्सरी कैशमेमो</string>
+    <string name="appearance_preview_shop_english_fallback">Cashmemo</string>
+    <string name="appearance_preview_customer_sample">Sample customer / नमूना बिल</string>
+    <string name="appearance_preview_status_paid">Paid</string>
+    <string name="appearance_preview_chip">Classic</string>
+    <string name="appearance_preview_button">Share</string>
+    <string name="appearance_reset_default">Reset to default</string>
 </resources>

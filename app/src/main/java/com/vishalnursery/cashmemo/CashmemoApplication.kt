@@ -3,6 +3,7 @@ package com.vishalnursery.cashmemo
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import com.vishalnursery.cashmemo.data.local.AppearancePreferencesStore
 import com.vishalnursery.cashmemo.data.local.CashmemoDatabase
 import com.vishalnursery.cashmemo.data.local.SettingsDataStore
 import com.vishalnursery.cashmemo.data.ocr.GeminiVisionService
@@ -14,6 +15,7 @@ class CashmemoApplication : Application() {
 
     val database by lazy { CashmemoDatabase.getInstance(this) }
     val settingsDataStore by lazy { SettingsDataStore(this) }
+    val appearancePreferencesStore by lazy { AppearancePreferencesStore(this) }
     val syncController by lazy { SyncController(this, database, settingsDataStore) }
     val repository by lazy { CashmemoRepository(database, settingsDataStore, this, syncController) }
     val notesRepository by lazy { NotesRepository(database, syncController) }
@@ -23,6 +25,8 @@ class CashmemoApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Preload device-local appearance preferences before first UI frame to avoid flicker
+        appearancePreferencesStore
         syncController.initialize()
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

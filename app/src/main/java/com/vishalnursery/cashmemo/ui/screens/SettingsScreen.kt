@@ -20,14 +20,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -94,6 +97,9 @@ import androidx.compose.ui.unit.sp
 import com.vishalnursery.cashmemo.BuildConfig
 import com.vishalnursery.cashmemo.data.repository.SyncMode
 import com.vishalnursery.cashmemo.data.repository.SyncScopes
+import com.vishalnursery.cashmemo.domain.model.AppFontOption
+import com.vishalnursery.cashmemo.domain.model.AppFontScalePreset
+import com.vishalnursery.cashmemo.domain.model.AppearanceSettings
 import com.vishalnursery.cashmemo.domain.model.BillExportLayout
 import com.vishalnursery.cashmemo.domain.model.BusinessSettings
 import com.vishalnursery.cashmemo.domain.model.RateNameStyle
@@ -102,11 +108,13 @@ import com.vishalnursery.cashmemo.domain.model.TranslationMode
 import com.vishalnursery.cashmemo.domain.model.normalized
 import com.vishalnursery.cashmemo.domain.sync.ConflictBillInfo
 import com.vishalnursery.cashmemo.domain.sync.FirstTimeMode
+import com.vishalnursery.cashmemo.ui.components.AppearanceSettingsSection
 import com.vishalnursery.cashmemo.ui.components.CentralSyncSettingsSection
 import com.vishalnursery.cashmemo.ui.components.ConflictsListBottomSheet
 import com.vishalnursery.cashmemo.ui.components.DuplicateNumberBottomSheet
 import com.vishalnursery.cashmemo.ui.components.FirstTimeSyncSetupBottomSheet
 import com.vishalnursery.cashmemo.ui.components.LocalBottomOverlayInset
+import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
 import com.vishalnursery.cashmemo.ui.components.SettingsSection
 import com.vishalnursery.cashmemo.ui.components.SettingsSwitchRow
 import com.vishalnursery.cashmemo.ui.components.SettingsTextField
@@ -125,6 +133,14 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     settings: BusinessSettings,
+    appearance: AppearanceSettings = AppearanceSettings(),
+    customTypeface: android.graphics.Typeface? = null,
+    onSelectScalePreset: (AppFontScalePreset) -> Unit = {},
+    onChangeCustomScale: (Float) -> Unit = {},
+    onSelectFontOption: (AppFontOption) -> Unit = {},
+    onImportCustomFont: (android.net.Uri) -> Unit = {},
+    onRemoveCustomFont: () -> Unit = {},
+    onResetAppearance: () -> Unit = {},
     centralSync: CentralSyncUiState = CentralSyncUiState(),
     openCentralSyncNonce: Int = 0,
     onToggleCentralSync: (Boolean) -> Unit = {},
@@ -209,7 +225,8 @@ fun SettingsScreen(
     var showQrManager by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
 
-    // Section expanded states (rememberSaveable, only "Shop & bill" starts expanded)
+    // Section expanded states (rememberSaveable)
+    var appearanceExpanded by rememberSaveable { mutableStateOf(true) }
     var shopExpanded by rememberSaveable { mutableStateOf(true) }
     var upiExpanded by rememberSaveable { mutableStateOf(false) }
     var aiExpanded by rememberSaveable { mutableStateOf(false) }
@@ -322,6 +339,14 @@ fun SettingsScreen(
         }
     }
 
+    val customFontLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportCustomFont(uri)
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -355,12 +380,38 @@ fun SettingsScreen(
                         color = NurseryColors.DarkInk
                     )
                     Text(
-                        text = "Shop, AI scanning, sync and backup",
+                        text = "Appearance, shop, AI scanning, sync and backup",
                         style = MaterialTheme.typography.labelSmall,
                         color = NurseryColors.MutedInk
                     )
                 }
             }
+
+            // B.0 Device-local Appearance Section (Top card)
+            AppearanceSettingsSection(
+                appearance = appearance,
+                customTypeface = customTypeface,
+                businessSettings = draft,
+                expanded = appearanceExpanded,
+                onToggleExpanded = { appearanceExpanded = !appearanceExpanded },
+                onSelectScalePreset = onSelectScalePreset,
+                onChangeCustomScale = onChangeCustomScale,
+                onSelectFontOption = onSelectFontOption,
+                onPickCustomFont = {
+                    customFontLauncher.launch(
+                        arrayOf(
+                            "font/ttf",
+                            "font/otf",
+                            "application/x-font-ttf",
+                            "application/x-font-opentype",
+                            "application/octet-stream",
+                            "*/*"
+                        )
+                    )
+                },
+                onRemoveCustomFont = onRemoveCustomFont,
+                onResetToDefault = onResetAppearance
+            )
 
             // B.1 Shop & bill Section
             val shopSummary = "${draft.shopNameEnglish} • ${draft.billExportLayout.shortLabel}"
@@ -381,11 +432,16 @@ fun SettingsScreen(
                     onValueChange = { draft = draft.copy(shopNameEnglish = it) },
                     label = "Shop name (English)"
                 )
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f, fill = true)
+                            .defaultMinSize(minWidth = 136.dp)
+                    ) {
                         SettingsTextField(
                             value = draft.phone,
                             onValueChange = { draft = draft.copy(phone = it) },
@@ -393,7 +449,11 @@ fun SettingsScreen(
                             keyboardType = KeyboardType.Phone
                         )
                     }
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f, fill = true)
+                            .defaultMinSize(minWidth = 136.dp)
+                    ) {
                         SettingsTextField(
                             value = draft.gstin,
                             onValueChange = { input ->
@@ -470,7 +530,7 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
@@ -555,12 +615,16 @@ fun SettingsScreen(
                 )
 
                 // Gemini Model + Detect
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f, fill = true)
+                            .defaultMinSize(minWidth = 148.dp)
+                    ) {
                         SettingsTextField(
                             value = draft.geminiModel,
                             onValueChange = { draft = draft.copy(geminiModel = it) },
@@ -571,7 +635,7 @@ fun SettingsScreen(
                         onClick = { onDetectFlashModels(draft.geminiApiKey) },
                         enabled = !isDetectingModels,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(48.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         if (isDetectingModels) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -677,7 +741,7 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
@@ -883,16 +947,18 @@ fun SettingsScreen(
                 expanded = backupExpanded,
                 onToggle = { backupExpanded = !backupExpanded }
             ) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
                         onClick = onExportJsonBackup,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .weight(1f, fill = true)
+                            .defaultMinSize(minWidth = 136.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -902,8 +968,9 @@ fun SettingsScreen(
                         onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .weight(1f, fill = true)
+                            .defaultMinSize(minWidth = 136.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -1017,16 +1084,20 @@ fun SettingsScreen(
                     }
                 }
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (updateState is UpdateState.Available) {
                         Button(
                             onClick = { onStartDownloadAndInstall(updateState) },
                             colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.BotanicalGreen),
                             shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.weight(1f).height(40.dp)
+                            modifier = Modifier
+                                .weight(1f, fill = true)
+                                .defaultMinSize(minWidth = 140.dp)
+                                .heightIn(min = 40.dp)
                         ) {
                             Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -1037,7 +1108,10 @@ fun SettingsScreen(
                             onClick = { onInstallDownloadedApk(updateState.apkFile) },
                             colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.BotanicalGreen),
                             shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.weight(1f).height(40.dp)
+                            modifier = Modifier
+                                .weight(1f, fill = true)
+                                .defaultMinSize(minWidth = 128.dp)
+                                .heightIn(min = 40.dp)
                         ) {
                             Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -1047,7 +1121,10 @@ fun SettingsScreen(
                         OutlinedButton(
                             onClick = onCancelUpdateDownload,
                             shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.weight(1f).height(40.dp)
+                            modifier = Modifier
+                                .weight(1f, fill = true)
+                                .defaultMinSize(minWidth = 112.dp)
+                                .heightIn(min = 40.dp)
                         ) {
                             Text("Cancel")
                         }
@@ -1058,7 +1135,10 @@ fun SettingsScreen(
                             onClick = onCheckForUpdates,
                             enabled = updateState !is UpdateState.Checking,
                             shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.weight(1f).height(40.dp)
+                            modifier = Modifier
+                                .weight(1f, fill = true)
+                                .defaultMinSize(minWidth = 140.dp)
+                                .heightIn(min = 40.dp)
                         ) {
                             Text(if (updateState is UpdateState.Checking) "Checking..." else "Check for updates")
                         }
@@ -1095,84 +1175,83 @@ fun SettingsScreen(
                 shadowElevation = 8.dp,
                 border = BorderStroke(1.dp, NurseryColors.OutlineSoft)
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(WindowInsets.navigationBars.asPaddingValues())
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(NurseryColors.Maroon, CircleShape)
-                        )
-                        Text(
-                            text = "Unsaved changes",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = NurseryColors.DarkInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    ScaleSafeSplitRow(
+                        leading = {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(NurseryColors.Maroon, CircleShape)
+                                )
+                                Text(
+                                    text = "Unsaved changes",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NurseryColors.DarkInk,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
+                        trailing = {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        draft = baseline
+                                        nextMemoText = baseline.nextMemoNumber.toString()
+                                    },
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, NurseryColors.Maroon),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .widthIn(min = 88.dp)
+                                        .heightIn(min = 44.dp)
+                                ) {
+                                    Text(
+                                        text = "Discard",
+                                        color = NurseryColors.Maroon,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                draft = baseline
-                                nextMemoText = baseline.nextMemoNumber.toString()
-                            },
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, NurseryColors.Maroon),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            modifier = Modifier
-                                .width(104.dp)
-                                .height(44.dp)
-                        ) {
-                            Text(
-                                text = "Discard",
-                                color = NurseryColors.Maroon,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                                Button(
+                                    onClick = { commitDraft() },
+                                    enabled = isGstinValid,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = NurseryColors.Maroon,
+                                        contentColor = Color.White,
+                                        disabledContainerColor = NurseryColors.OutlineSoft,
+                                        disabledContentColor = NurseryColors.MutedInk
+                                    ),
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .widthIn(min = 88.dp)
+                                        .heightIn(min = 44.dp)
+                                ) {
+                                    Text(
+                                        text = "Save",
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
                         }
-
-                        Button(
-                            onClick = { commitDraft() },
-                            enabled = isGstinValid,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = NurseryColors.Maroon,
-                                contentColor = Color.White,
-                                disabledContainerColor = NurseryColors.OutlineSoft,
-                                disabledContentColor = NurseryColors.MutedInk
-                            ),
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            modifier = Modifier
-                                .width(104.dp)
-                                .height(44.dp)
-                        ) {
-                            Text(
-                                text = "Save",
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
+                    )
                 }
             }
         }

@@ -142,6 +142,16 @@ import com.vishalnursery.cashmemo.domain.util.ParsedRateRow
 import com.vishalnursery.cashmemo.domain.util.PaymentAllocator
 import com.vishalnursery.cashmemo.domain.util.PlantNameMatcher
 import com.vishalnursery.cashmemo.ui.components.AiPasteSheet
+import com.vishalnursery.cashmemo.ui.components.CompactCard
+import com.vishalnursery.cashmemo.ui.components.CompactChip
+import com.vishalnursery.cashmemo.ui.components.CompactSearchBar
+import com.vishalnursery.cashmemo.ui.components.CompactStickyHeaderContainer
+import com.vishalnursery.cashmemo.ui.components.CompactTabHeader
+import com.vishalnursery.cashmemo.ui.components.ScaleSafeKpiRow
+import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
+import com.vishalnursery.cashmemo.ui.components.StatPillItem
+import com.vishalnursery.cashmemo.ui.theme.CompactTokens
+import com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
 import com.vishalnursery.cashmemo.ui.viewmodel.RateReviewSource
 import com.vishalnursery.cashmemo.ui.viewmodel.RateScanUiState
@@ -453,27 +463,17 @@ fun CatalogLedgerScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Tab Row synced with HorizontalPager
-        TabRow(
-            selectedTabIndex = pagerState.currentPage,
-            containerColor = NurseryColors.PaperSurface,
-            contentColor = NurseryColors.Maroon,
-            indicator = { tabPositions ->
-                TabRowDefaults.SecondaryIndicator(
-                    Modifier.tabIndicatorOffset(tabPositions[pagerState.currentPage]),
-                    color = NurseryColors.Maroon
-                )
-            }
-        ) {
-            Tab(
-                selected = pagerState.currentPage == 0,
-                onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
-                text = { Text("Customers (${customers.size})", fontWeight = FontWeight.Bold) }
-            )
-            Tab(
-                selected = pagerState.currentPage == 1,
-                onClick = { coroutineScope.launch { pagerState.animateScrollToPage(1) } },
-                text = { Text("Plant Rates (${plantRates.size})", fontWeight = FontWeight.Bold) }
+        // Sticky compact Tab Row matching History density
+        CompactStickyHeaderContainer {
+            CompactTabHeader(
+                tabs = listOf(
+                    "Customers (${customers.size})",
+                    "Plant Rates (${plantRates.size})"
+                ),
+                selectedIndex = pagerState.currentPage,
+                onSelectTab = { idx ->
+                    coroutineScope.launch { pagerState.animateScrollToPage(idx) }
+                }
             )
         }
 
@@ -532,42 +532,137 @@ private fun CustomersTabPage(
     onSettle: (CustomerProfile) -> Unit,
     onDelete: (CustomerProfile) -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Button(
-            onClick = onAddCustomer,
-            colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.fillMaxWidth().height(46.dp)
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Add Customer Profile", fontWeight = FontWeight.Bold)
-        }
+    var searchQuery by remember { mutableStateOf("") }
+    var filterMode by remember { mutableStateOf(0) } // 0 = All, 1 = Due
 
-        if (customers.isEmpty()) {
-            EmptyLedgerNotice("No customer records yet. Saved cash memos automatically sync here.")
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(customers, key = { it.id }) { customer ->
-                    CustomerCard(
-                        customer = customer,
-                        currencySymbol = settings.currencySymbol,
-                        onOpenProfile = { onOpenProfile(customer) },
-                        onSettle = { onSettle(customer) },
-                        onDelete = { onDelete(customer) }
+    val dueCount = remember(customers) { customers.count { it.outstandingBalance > 0.009 } }
+    val totalBilled = remember(customers) { customers.sumOf { it.totalPurchased } }
+    val totalDue = remember(customers) { customers.sumOf { it.outstandingBalance } }
+
+    val filteredCustomers = remember(customers, searchQuery, filterMode) {
+        val q = searchQuery.trim().lowercase()
+        customers.filter { cust ->
+            val matchFilter = filterMode == 0 || cust.outstandingBalance > 0.009
+            val matchSearch = q.isEmpty() ||
+                cust.name.lowercase().contains(q) ||
+                cust.phoneNumber.lowercase().contains(q) ||
+                cust.address.lowercase().contains(q)
+            matchFilter && matchSearch
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            horizontal = CompactTokens.ListHorizontalPadding,
+            vertical = CompactTokens.ListVerticalPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(CompactTokens.ListItemSpacing)
+    ) {
+        item(key = "customers_controls") {
+            Surface(
+                color = NurseryColors.PaperSurface,
+                shape = RoundedCornerShape(CompactTokens.CardCornerRadius),
+                border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ScaleSafeKpiRow(
+                        items = listOf(
+                            StatPillItem(
+                                label = "Customers (${customers.size})",
+                                value = "$dueCount Due",
+                                accentColor = NurseryColors.Maroon,
+                                backgroundColor = NurseryColors.MaroonLight
+                            ),
+                            StatPillItem(
+                                label = "Billed",
+                                value = IndianCurrencyFormatter.formatInr(totalBilled, settings.currencySymbol),
+                                accentColor = NurseryColors.BotanicalGreen,
+                                backgroundColor = NurseryColors.BotanicalGreenLight
+                            ),
+                            StatPillItem(
+                                label = "Balance Due",
+                                value = IndianCurrencyFormatter.formatInr(totalDue, settings.currencySymbol),
+                                accentColor = NurseryColors.DueRed,
+                                backgroundColor = NurseryColors.DueRedContainer
+                            )
+                        )
+                    )
+
+                    CompactSearchBar(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        placeholder = "Search customer, phone or village..."
+                    )
+
+                    ScaleSafeSplitRow(
+                        leading = {
+                            FlowRow(
+                                modifier = Modifier.weight(1f, fill = false),
+                                horizontalArrangement = Arrangement.spacedBy(CompactTokens.ChipGap),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                CompactChip(
+                                    label = "All (${customers.size})",
+                                    selected = filterMode == 0,
+                                    onClick = { filterMode = 0 }
+                                )
+                                CompactChip(
+                                    label = "Due ($dueCount)",
+                                    selected = filterMode == 1,
+                                    onClick = { filterMode = 1 }
+                                )
+                            }
+                        },
+                        trailing = {
+                            Button(
+                                onClick = onAddCustomer,
+                                colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
+                                shape = RoundedCornerShape(20.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.heightIn(min = 36.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add Customer", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     )
                 }
+            }
+        }
+
+        if (filteredCustomers.isEmpty()) {
+            item(key = "customers_empty") {
+                EmptyLedgerNotice(
+                    if (customers.isEmpty()) {
+                        "No customer records yet. Saved cash memos automatically sync here."
+                    } else {
+                        "No customers match your filter."
+                    }
+                )
+            }
+        } else {
+            items(filteredCustomers, key = { it.id }) { customer ->
+                CustomerCard(
+                    customer = customer,
+                    currencySymbol = settings.currencySymbol,
+                    onOpenProfile = { onOpenProfile(customer) },
+                    onSettle = { onSettle(customer) },
+                    onDelete = { onDelete(customer) }
+                )
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun PlantRatesTabPage(
     plantRates: List<PlantRate>,
@@ -611,47 +706,54 @@ private fun PlantRatesTabPage(
         }
     }
 
+    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(CompactTokens.ListItemSpacing)
     ) {
-        // 1. Action Row
+        // 1. Compact Action Row
         item {
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = CompactTokens.ListHorizontalPadding, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    Button(
-                        onClick = onAddPlant,
-                        colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Add Plant", maxLines = 1, softWrap = false)
-                    }
+                Button(
+                    onClick = onAddPlant,
+                    colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .defaultMinSize(minWidth = 110.dp)
+                        .heightIn(min = 38.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add Plant", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 }
 
                 var scanMenuOpen by remember { mutableStateOf(false) }
-                Box(modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .defaultMinSize(minWidth = 110.dp)
+                ) {
                     OutlinedButton(
                         onClick = { scanMenuOpen = true },
                         shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 38.dp)
                     ) {
                         Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Scan list", maxLines = 1, softWrap = false)
+                        Text("Scan list", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     }
                     DropdownMenu(
                         expanded = scanMenuOpen,
@@ -680,7 +782,7 @@ private fun PlantRatesTabPage(
                 Box {
                     IconButton(
                         onClick = { fileMenuOpen = true },
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(if (isLargeScale) 44.dp else 38.dp)
                     ) {
                         Icon(Icons.Default.MoreVert, contentDescription = "More actions", tint = NurseryColors.DarkInk)
                     }
@@ -733,14 +835,14 @@ private fun PlantRatesTabPage(
             if (rateScan.isScanning) {
                 Surface(
                     color = NurseryColors.GreenSoft,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(CompactTokens.CardCornerRadius),
                     border = BorderStroke(1.dp, NurseryColors.BotanicalGreen),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .padding(horizontal = CompactTokens.ListHorizontalPadding, vertical = 2.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -755,14 +857,14 @@ private fun PlantRatesTabPage(
             } else if (rateScan.errorMessage != null) {
                 Surface(
                     color = NurseryColors.WarningSoft,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(CompactTokens.CardCornerRadius),
                     border = BorderStroke(1.dp, NurseryColors.WarningHeader),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .padding(horizontal = CompactTokens.ListHorizontalPadding, vertical = 2.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
@@ -778,18 +880,18 @@ private fun PlantRatesTabPage(
                             )
                         }
 
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Button(
                                 onClick = { onOpenRatePaste(rateScan.imageUri) },
                                 colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
                                 shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.height(36.dp)
+                                modifier = Modifier.heightIn(min = 36.dp)
                             ) {
-                                Text("Use another AI", fontSize = 12.sp)
+                                Text("Use another AI", style = MaterialTheme.typography.labelMedium)
                             }
 
                             if (rateScan.errorMessage.contains("Settings", ignoreCase = true) ||
@@ -798,17 +900,17 @@ private fun PlantRatesTabPage(
                                 OutlinedButton(
                                     onClick = onOpenSettings,
                                     shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.height(36.dp)
+                                    modifier = Modifier.heightIn(min = 36.dp)
                                 ) {
-                                    Text("Open Settings", fontSize = 12.sp)
+                                    Text("Open Settings", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
 
                             TextButton(
                                 onClick = onClearRateScanError,
-                                modifier = Modifier.height(36.dp)
+                                modifier = Modifier.heightIn(min = 36.dp)
                             ) {
-                                Text("Dismiss", color = NurseryColors.MutedInk, fontSize = 12.sp)
+                                Text("Dismiss", color = NurseryColors.MutedInk, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -816,48 +918,39 @@ private fun PlantRatesTabPage(
             }
         }
 
-        // 4. Sticky Header: Search + Sort + Category Chips + Count Line
+        // 4. Sticky Header: Compact Search + Sort + Category Chips + Count Line
         stickyHeader {
             Surface(
-                color = NurseryColors.CreamBackground,
+                color = NurseryColors.PaperSurface,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = CompactTokens.SearchOuterHorizontalPadding,
+                                vertical = CompactTokens.SearchOuterVerticalPadding
+                            ),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search plants...", fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { searchQuery = "" }) {
-                                        Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 56.dp)
+                        CompactSearchBar(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            placeholder = "Search plants...",
+                            modifier = Modifier.weight(1f)
                         )
 
                         Box {
                             OutlinedButton(
                                 onClick = { showSortMenu = true },
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier.height(56.dp)
+                                shape = RoundedCornerShape(CompactTokens.SearchCornerRadius),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier.heightIn(min = CompactTokens.SearchMinHeight)
                             ) {
                                 Icon(Icons.Default.Sort, contentDescription = "Sort")
                             }
@@ -879,22 +972,39 @@ private fun PlantRatesTabPage(
                     }
 
                     if (distinctCategories.size > 2) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            distinctCategories.forEach { category ->
-                                FilterChip(
-                                    selected = selectedCategory == category,
-                                    onClick = { selectedCategory = category },
-                                    label = { Text(category, fontSize = 12.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
+                        val chipModifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = CompactTokens.SearchOuterHorizontalPadding)
+                        if (isLargeScale) {
+                            FlowRow(
+                                modifier = chipModifier,
+                                horizontalArrangement = Arrangement.spacedBy(CompactTokens.ChipGap),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                distinctCategories.forEach { category ->
+                                    CompactChip(
+                                        label = category,
+                                        selected = selectedCategory == category,
+                                        onClick = { selectedCategory = category },
                                         selectedContainerColor = NurseryColors.GreenSoft,
                                         selectedLabelColor = NurseryColors.GreenHeader
                                     )
-                                )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = chipModifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(CompactTokens.ChipGap)
+                            ) {
+                                distinctCategories.forEach { category ->
+                                    CompactChip(
+                                        label = category,
+                                        selected = selectedCategory == category,
+                                        onClick = { selectedCategory = category },
+                                        selectedContainerColor = NurseryColors.GreenSoft,
+                                        selectedLabelColor = NurseryColors.GreenHeader
+                                    )
+                                }
                             }
                         }
                     }
@@ -903,9 +1013,11 @@ private fun PlantRatesTabPage(
                         Text(
                             text = "${filteredRates.size} plants",
                             style = MaterialTheme.typography.labelSmall,
-                            color = NurseryColors.MutedInk
+                            color = NurseryColors.MutedInk,
+                            modifier = Modifier.padding(horizontal = CompactTokens.SearchOuterHorizontalPadding)
                         )
                     }
+                    HorizontalDivider(color = NurseryColors.OutlineSoft)
                 }
             }
         }
@@ -943,6 +1055,7 @@ private fun PlantRatesTabPage(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RateEngineStrip(
     scanEngine: ScanEngine,
@@ -951,14 +1064,8 @@ private fun RateEngineStrip(
     currentStyle: RateNameStyle,
     onSelectStyle: (RateNameStyle) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+    val stripContent: @Composable () -> Unit = {
         // Gemini | Other AI segmented pill
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -976,7 +1083,7 @@ private fun RateEngineStrip(
                         color = if (scanEngine == ScanEngine.GEMINI) Color.White else NurseryColors.DarkInk,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
                 Surface(
@@ -989,7 +1096,7 @@ private fun RateEngineStrip(
                         color = if (scanEngine == ScanEngine.OTHER_AI) Color.White else NurseryColors.DarkInk,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -999,32 +1106,53 @@ private fun RateEngineStrip(
         OutlinedButton(
             onClick = onOpenRatePaste,
             shape = RoundedCornerShape(20.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            modifier = Modifier.height(36.dp)
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.heightIn(min = 32.dp)
         ) {
             Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Paste AI text", fontSize = 12.sp)
+            Text("Paste AI text", style = MaterialTheme.typography.labelSmall)
         }
 
         Icon(
             imageVector = Icons.Default.Translate,
             contentDescription = null,
             tint = NurseryColors.MutedInk,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(16.dp)
         )
 
         // Filter chips for RateNameStyle
         RateNameStyle.entries.forEach { style ->
-            FilterChip(
+            CompactChip(
+                label = style.label,
                 selected = currentStyle == style,
                 onClick = { onSelectStyle(style) },
-                label = { Text(style.label, fontSize = 11.sp) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = NurseryColors.GreenSoft,
-                    selectedLabelColor = NurseryColors.GreenHeader
-                )
+                selectedContainerColor = NurseryColors.GreenSoft,
+                selectedLabelColor = NurseryColors.GreenHeader
             )
+        }
+    }
+
+    if (isLargeScale) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CompactTokens.ListHorizontalPadding, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            stripContent()
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = CompactTokens.ListHorizontalPadding, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            stripContent()
         }
     }
 }
@@ -1131,94 +1259,90 @@ private fun PlantRateCard(
     currencySymbol: String,
     onEdit: () -> Unit
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
-        border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
-            .clickable(onClick = onEdit)
+    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+    CompactCard(
+        modifier = Modifier.padding(horizontal = CompactTokens.ListHorizontalPadding),
+        onClick = onEdit
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = rate.name,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = NurseryColors.DarkInk
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(top = 4.dp)
-                ) {
-                    if (rate.category.isNotBlank()) {
-                        Surface(
-                            color = NurseryColors.CreamBackground,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, NurseryColors.OutlineSoft)
+        ScaleSafeSplitRow(
+            leading = {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = rate.name,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = if (isLargeScale) 3 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = NurseryColors.DarkInk
+                    )
+                    if (rate.category.isNotBlank() || rate.updatedAt > 0L) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(top = 2.dp)
                         ) {
-                            Text(
-                                text = rate.category,
-                                fontSize = 11.sp,
-                                color = NurseryColors.MutedInk,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                            if (rate.category.isNotBlank()) {
+                                Surface(
+                                    color = NurseryColors.CreamBackground,
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(1.dp, NurseryColors.OutlineSoft)
+                                ) {
+                                    Text(
+                                        text = rate.category,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NurseryColors.MutedInk,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            if (rate.updatedAt > 0L) {
+                                val dateStr = SimpleDateFormat("dd/MM/yy", Locale.US).format(Date(rate.updatedAt))
+                                Text(
+                                    text = "Updated $dateStr",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NurseryColors.MutedInk.copy(alpha = 0.75f)
+                                )
+                            }
                         }
                     }
-                    if (rate.updatedAt > 0L) {
-                        val dateStr = SimpleDateFormat("dd/MM/yy", Locale.US).format(Date(rate.updatedAt))
+                }
+            },
+            trailing = {
+                Column(
+                    horizontalAlignment = if (isLargeScale) Alignment.Start else Alignment.End,
+                    modifier = if (isLargeScale) Modifier.padding(top = 2.dp) else Modifier.padding(start = 8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "Updated $dateStr",
-                            fontSize = 11.sp,
-                            color = NurseryColors.MutedInk.copy(alpha = 0.7f)
+                            text = "Wholesale: ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NurseryColors.MutedInk
+                        )
+                        Text(
+                            text = IndianCurrencyFormatter.formatInr(rate.wholesalePrice, currencySymbol),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = CompactTokens.KeyNumberFontSize,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = NurseryColors.BotanicalGreen
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 1.dp)) {
+                        Text(
+                            text = "Retail: ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NurseryColors.MutedInk
+                        )
+                        Text(
+                            text = IndianCurrencyFormatter.formatInr(rate.retailPrice, currencySymbol),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = CompactTokens.KeyNumberFontSize,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = NurseryColors.Maroon
                         )
                     }
                 }
             }
-
-            Spacer(Modifier.width(8.dp))
-
-            Column(horizontalAlignment = Alignment.End) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Wholesale: ",
-                        fontSize = 11.sp,
-                        color = NurseryColors.MutedInk
-                    )
-                    Text(
-                        text = IndianCurrencyFormatter.formatInr(rate.wholesalePrice, currencySymbol),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = NurseryColors.BotanicalGreen
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                    Text(
-                        text = "Retail: ",
-                        fontSize = 11.sp,
-                        color = NurseryColors.MutedInk
-                    )
-                    Text(
-                        text = IndianCurrencyFormatter.formatInr(rate.retailPrice, currencySymbol),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = NurseryColors.Maroon
-                    )
-                }
-            }
-        }
+        )
     }
 }
 
@@ -1576,7 +1700,7 @@ private fun RateImportReviewDialog(
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(240.dp)
+                                        .heightIn(min = 160.dp, max = 240.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                 )
                             }
@@ -1585,10 +1709,10 @@ private fun RateImportReviewDialog(
                 }
 
                 // Toolbar: Select all | Select none | Swap Wholesale <-> Retail
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     OutlinedButton(
                         onClick = {
@@ -1602,20 +1726,18 @@ private fun RateImportReviewDialog(
                             }
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp)
+                        modifier = Modifier.heightIn(min = 34.dp)
                     ) {
-                        Text("Select all", fontSize = 11.sp)
+                        Text("Select all", style = MaterialTheme.typography.labelSmall)
                     }
 
                     OutlinedButton(
                         onClick = { checkedMap.clear() },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp)
+                        modifier = Modifier.heightIn(min = 34.dp)
                     ) {
-                        Text("Select none", fontSize = 11.sp)
+                        Text("Select none", style = MaterialTheme.typography.labelSmall)
                     }
-
-                    Spacer(Modifier.weight(1f))
 
                     OutlinedButton(
                         onClick = {
@@ -1627,11 +1749,11 @@ private fun RateImportReviewDialog(
                             }
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp)
+                        modifier = Modifier.heightIn(min = 34.dp)
                     ) {
                         Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Swap W <-> R", fontSize = 11.sp)
+                        Text("Swap W <-> R", style = MaterialTheme.typography.labelSmall)
                     }
                 }
 
@@ -1862,15 +1984,17 @@ private fun RateImportReviewDialog(
 
                 // Footer Actions
                 val checkedCount = checkedMap.values.count { it }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     OutlinedButton(
                         onClick = onDismiss,
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .weight(1f, fill = true)
+                            .defaultMinSize(minWidth = 104.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("Cancel")
                     }
@@ -1897,8 +2021,9 @@ private fun RateImportReviewDialog(
                         enabled = checkedCount > 0,
                         colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
                         modifier = Modifier
-                            .weight(1.5f)
-                            .height(48.dp)
+                            .weight(1.5f, fill = true)
+                            .defaultMinSize(minWidth = 148.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("Save $checkedCount plants", fontWeight = FontWeight.Bold)
                     }
@@ -2110,63 +2235,81 @@ private fun CustomerCard(
     onSettle: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
-        border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenProfile)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(customer.name, fontWeight = FontWeight.Bold, color = NurseryColors.DarkInk)
-                if (customer.phoneNumber.isNotBlank()) {
-                    Text(customer.phoneNumber, style = MaterialTheme.typography.bodySmall, color = NurseryColors.MutedInk)
-                }
-                if (customer.address.isNotBlank()) {
+    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+    val actionSize = if (isLargeScale) CompactTokens.ScaledIconButtonSize else CompactTokens.CompactIconButtonSize
+    val iconSize = if (isLargeScale) CompactTokens.ScaledActionIconSize else CompactTokens.CompactActionIconSize
+    val hasDue = customer.outstandingBalance > 0.009
+
+    CompactCard(onClick = onOpenProfile) {
+        ScaleSafeSplitRow(
+            leading = {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        customer.address,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = customer.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = NurseryColors.DarkInk,
+                        maxLines = if (isLargeScale) 2 else 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
-                Text(
-                    text = if (customer.outstandingBalance > 0.009) {
-                        "Due: ${IndianCurrencyFormatter.formatInr(customer.outstandingBalance, currencySymbol)} (${customer.lastPromiseNote})"
-                    } else "Settled • Total: ${IndianCurrencyFormatter.formatInr(customer.totalPurchased, currencySymbol)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (customer.outstandingBalance > 0.009) NurseryColors.DueRed else NurseryColors.BotanicalGreen,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (customer.outstandingBalance > 0.009) {
-                    IconButton(onClick = onSettle) {
-                        Icon(
-                            Icons.Default.Payments,
-                            contentDescription = "Receive Payment",
-                            tint = NurseryColors.BotanicalGreen
+                    if (customer.phoneNumber.isNotBlank() || customer.address.isNotBlank()) {
+                        val contactLine = listOf(customer.phoneNumber.trim(), customer.address.trim())
+                            .filter { it.isNotBlank() }
+                            .joinToString(" • ")
+                        Text(
+                            text = contactLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NurseryColors.MutedInk,
+                            maxLines = if (isLargeScale) 2 else 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Text(
+                        text = if (hasDue) {
+                            val promise = customer.lastPromiseNote.trim()
+                            val base = "Due: ${IndianCurrencyFormatter.formatInr(customer.outstandingBalance, currencySymbol)}"
+                            if (promise.isNotBlank()) "$base ($promise)" else base
+                        } else {
+                            "Settled • Total: ${IndianCurrencyFormatter.formatInr(customer.totalPurchased, currencySymbol)}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (hasDue) NurseryColors.DueRed else NurseryColors.BotanicalGreen,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = if (isLargeScale) 3 else 2,
+                        modifier = Modifier.padding(top = 1.dp)
+                    )
                 }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete Customer", tint = NurseryColors.DueRed)
+            },
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (hasDue) {
+                        IconButton(onClick = onSettle, modifier = Modifier.size(actionSize)) {
+                            Icon(
+                                Icons.Default.Payments,
+                                contentDescription = "Receive Payment",
+                                tint = NurseryColors.BotanicalGreen,
+                                modifier = Modifier.size(iconSize)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(actionSize)) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "Delete Customer",
+                            tint = NurseryColors.DueRed,
+                            modifier = Modifier.size(iconSize)
+                        )
+                    }
+                    Icon(
+                        Icons.Default.ChevronRight,
+                        contentDescription = "Open Profile",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(if (isLargeScale) 22.dp else 18.dp)
+                    )
                 }
-                Icon(
-                    Icons.Default.ChevronRight,
-                    contentDescription = "Open Profile",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
-        }
+        )
     }
 }
 

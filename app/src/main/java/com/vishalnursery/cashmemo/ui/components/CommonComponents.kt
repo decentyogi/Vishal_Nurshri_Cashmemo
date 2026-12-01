@@ -607,6 +607,8 @@ fun KpiSummaryPill(
     backgroundColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val isLargeScale = com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale.current >=
+        com.vishalnursery.cashmemo.ui.theme.CompactTokens.LARGE_SCALE_THRESHOLD
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(10.dp),
@@ -620,18 +622,18 @@ fun KpiSummaryPill(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = accentColor.copy(alpha = 0.85f),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                maxLines = if (isLargeScale) 2 else 1,
+                softWrap = isLargeScale,
+                overflow = if (isLargeScale) TextOverflow.Clip else TextOverflow.Ellipsis
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.ExtraBold,
                 color = accentColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                maxLines = if (isLargeScale) 2 else 1,
+                softWrap = isLargeScale,
+                overflow = TextOverflow.Clip
             )
         }
     }

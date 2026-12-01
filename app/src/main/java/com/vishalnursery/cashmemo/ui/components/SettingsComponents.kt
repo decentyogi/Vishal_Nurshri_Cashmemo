@@ -102,11 +102,13 @@ fun SettingsSection(
                         color = NurseryColors.DarkInk
                     )
                     if (summary.isNotBlank()) {
+                        val isLargeScale = com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale.current >=
+                            com.vishalnursery.cashmemo.ui.theme.CompactTokens.LARGE_SCALE_THRESHOLD
                         Text(
                             text = summary,
                             style = MaterialTheme.typography.labelSmall,
                             color = NurseryColors.MutedInk,
-                            maxLines = 1,
+                            maxLines = if (isLargeScale) 2 else 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -87,11 +89,20 @@ import com.vishalnursery.cashmemo.domain.model.TodoFilter
 import com.vishalnursery.cashmemo.domain.model.TodoPriority
 import com.vishalnursery.cashmemo.domain.model.TodoTask
 import com.vishalnursery.cashmemo.domain.util.DateUtils
+import com.vishalnursery.cashmemo.ui.components.CompactCard
+import com.vishalnursery.cashmemo.ui.components.CompactChip
+import com.vishalnursery.cashmemo.ui.components.CompactSearchBar
+import com.vishalnursery.cashmemo.ui.components.CompactStickyHeaderContainer
+import com.vishalnursery.cashmemo.ui.components.CompactTabHeader
+import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
+import com.vishalnursery.cashmemo.ui.components.SectionLabel
+import com.vishalnursery.cashmemo.ui.theme.CompactTokens
+import com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
 import com.vishalnursery.cashmemo.ui.viewmodel.NotesUiState
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun NotesScreen(
     notesState: NotesUiState,
@@ -191,117 +202,28 @@ fun NotesScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Sticky header <= 90dp matching History
-        Surface(
-            color = NurseryColors.PaperSurface,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                TabRow(
-                    selectedTabIndex = pagerState.currentPage,
-                    containerColor = NurseryColors.PaperSurface,
-                    contentColor = NurseryColors.Maroon,
-                    modifier = Modifier.height(42.dp),
-                    indicator = { tabPositions ->
-                        TabRowDefaults.SecondaryIndicator(
-                            Modifier.tabIndicatorOffset(tabPositions[pagerState.currentPage]),
-                            color = NurseryColors.Maroon
-                        )
-                    }
-                ) {
-                    Tab(
-                        selected = pagerState.currentPage == 0,
-                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
-                        modifier = Modifier.height(42.dp),
-                        text = {
-                            Text(
-                                text = "General Notes (${notesState.totalNotesCount})",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
-                    Tab(
-                        selected = pagerState.currentPage == 1,
-                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(1) } },
-                        modifier = Modifier.height(42.dp),
-                        text = {
-                            Text(
-                                text = "To-Do (${notesState.pendingTodosCount})",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
+        // Sticky header matching History compact density
+        CompactStickyHeaderContainer {
+            CompactTabHeader(
+                tabs = listOf(
+                    "General Notes (${notesState.totalNotesCount})",
+                    "To-Do (${notesState.pendingTodosCount})"
+                ),
+                selectedIndex = pagerState.currentPage,
+                onSelectTab = { idx ->
+                    coroutineScope.launch { pagerState.animateScrollToPage(idx) }
                 }
+            )
 
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = NurseryColors.CreamBackground,
-                    border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                        .height(40.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            tint = NurseryColors.MutedInk,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (notesState.searchQuery.isEmpty()) {
-                                Text(
-                                    text = if (pagerState.currentPage == 0) "Search notes or customer..." else "Search tasks or date...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = NurseryColors.MutedInk,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            BasicTextField(
-                                value = notesState.searchQuery,
-                                onValueChange = onSearchQueryChange,
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodySmall.copy(color = NurseryColors.InkDark),
-                                cursorBrush = SolidColor(NurseryColors.Maroon),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        if (notesState.searchQuery.isNotBlank()) {
-                            IconButton(
-                                onClick = { onSearchQueryChange("") },
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Clear Search",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = NurseryColors.MutedInk
-                                )
-                            }
-                        }
-                    }
-                }
-                HorizontalDivider(color = NurseryColors.OutlineSoft)
-            }
+            CompactSearchBar(
+                query = notesState.searchQuery,
+                onQueryChange = onSearchQueryChange,
+                placeholder = if (pagerState.currentPage == 0) "Search notes or customer..." else "Search tasks or date...",
+                modifier = Modifier.padding(
+                    horizontal = CompactTokens.SearchOuterHorizontalPadding,
+                    vertical = CompactTokens.SearchOuterVerticalPadding
+                )
+            )
         }
 
         Box(
@@ -377,32 +299,38 @@ fun NotesScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         item(key = "todo_filters") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+                            val chipsContent: @Composable () -> Unit = {
                                 TodoFilter.entries.forEach { filter ->
                                     val label = if (filter == TodoFilter.OVERDUE && notesState.overdueTodosCount > 0) {
                                         "${filter.label} (${notesState.overdueTodosCount})"
                                     } else {
                                         filter.label
                                     }
-                                    FilterChip(
+                                    CompactChip(
+                                        label = label,
                                         selected = notesState.todoFilter == filter,
-                                        onClick = { onTodoFilterChange(filter) },
-                                        modifier = Modifier.height(32.dp),
-                                        label = {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
+                                        onClick = { onTodoFilterChange(filter) }
                                     )
+                                }
+                            }
+                            if (isLargeScale) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(CompactTokens.ChipGap),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    chipsContent()
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(CompactTokens.ChipGap),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    chipsContent()
                                 }
                             }
                         }
@@ -491,87 +419,82 @@ private fun NoteCard(
     onTogglePin: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (note.isPinned) NurseryColors.MaroonLight.copy(alpha = 0.25f) else NurseryColors.PaperSurface
-        ),
-        border = BorderStroke(1.dp, if (note.isPinned) NurseryColors.Maroon.copy(alpha = 0.45f) else NurseryColors.OutlineSoft),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
+    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+    val actionSize = if (isLargeScale) CompactTokens.ScaledIconButtonSize else CompactTokens.CompactIconButtonSize
+    val iconSize = if (isLargeScale) CompactTokens.ScaledActionIconSize else CompactTokens.CompactActionIconSize
+
+    CompactCard(
+        containerColor = if (note.isPinned) NurseryColors.MaroonLight.copy(alpha = 0.25f) else NurseryColors.PaperSurface,
+        borderColor = if (note.isPinned) NurseryColors.Maroon.copy(alpha = 0.45f) else NurseryColors.OutlineSoft,
+        onClick = onClick
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        ScaleSafeSplitRow(
+            leading = {
                 Text(
                     text = note.title.ifBlank { "Untitled Note" },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = NurseryColors.InkDark,
-                    maxLines = 1,
+                    maxLines = if (isLargeScale) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+            },
+            trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onTogglePin, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onTogglePin, modifier = Modifier.size(actionSize)) {
                         Icon(
                             Icons.Default.PushPin,
                             contentDescription = if (note.isPinned) "Unpin Note" else "Pin Note",
                             tint = if (note.isPinned) NurseryColors.Maroon else NurseryColors.MutedInk,
                             modifier = Modifier
-                                .size(16.dp)
+                                .size(iconSize)
                                 .rotate(if (note.isPinned) 0f else 45f)
                         )
                     }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(actionSize)) {
                         Icon(
                             Icons.Default.Delete,
                             contentDescription = "Delete Note",
                             tint = NurseryColors.DueRed,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(iconSize)
                         )
                     }
                 }
             }
+        )
 
-            if (note.customerName.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = NurseryColors.BotanicalGreenLight
-                ) {
-                    Text(
-                        text = note.customerName,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = NurseryColors.BotanicalGreen,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
-
-            if (note.body.isNotBlank()) {
+        if (note.customerName.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = NurseryColors.BotanicalGreenLight
+            ) {
                 Text(
-                    text = note.body,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
+                    text = note.customerName,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NurseryColors.BotanicalGreen,
+                    maxLines = if (isLargeScale) 2 else 1,
+                    softWrap = isLargeScale,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
+        }
+
+        if (note.body.isNotBlank()) {
+            Text(
+                text = note.body,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (isLargeScale) 5 else 3,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TodoCard(
     task: TodoTask,
@@ -580,6 +503,10 @@ private fun TodoCard(
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+    val actionSize = if (isLargeScale) CompactTokens.ScaledIconButtonSize else CompactTokens.CompactIconButtonSize
+    val iconSize = if (isLargeScale) CompactTokens.ScaledActionIconSize else CompactTokens.CompactActionIconSize
+
     val priorityBg = when (task.priority) {
         TodoPriority.HIGH -> NurseryColors.DueRedContainer
         TodoPriority.MEDIUM -> NurseryColors.WarningSoft
@@ -591,17 +518,13 @@ private fun TodoCard(
         TodoPriority.LOW -> NurseryColors.BotanicalGreen
     }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
-        border = BorderStroke(1.dp, if (isOverdue) NurseryColors.DueRed.copy(alpha = 0.45f) else NurseryColors.OutlineSoft),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
+    CompactCard(
+        borderColor = if (isOverdue) NurseryColors.DueRed.copy(alpha = 0.45f) else NurseryColors.OutlineSoft,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
+        onClick = onClick
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Checkbox(
@@ -621,12 +544,12 @@ private fun TodoCard(
                     fontWeight = FontWeight.SemiBold,
                     color = if (task.isDone) NurseryColors.MutedInk else NurseryColors.InkDark,
                     textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None,
-                    maxLines = 2,
+                    maxLines = if (isLargeScale) 3 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -648,8 +571,7 @@ private fun TodoCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (isOverdue) FontWeight.Bold else FontWeight.Normal,
                             color = if (isOverdue) NurseryColors.DueRed else NurseryColors.MutedInk,
-                            maxLines = 1,
-                            softWrap = false
+                            maxLines = if (isLargeScale) 2 else 1
                         )
                     }
                     if (task.customerName.isNotBlank()) {
@@ -657,18 +579,18 @@ private fun TodoCard(
                             text = "• ${task.customerName}",
                             style = MaterialTheme.typography.labelSmall,
                             color = NurseryColors.BotanicalGreen,
-                            maxLines = 1,
+                            maxLines = if (isLargeScale) 2 else 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(actionSize)) {
                 Icon(
                     Icons.Default.Delete,
                     contentDescription = "Delete Task",
                     tint = NurseryColors.DueRed,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(iconSize)
                 )
             }
         }
@@ -747,81 +669,84 @@ private fun NoteEditorDialog(
                     border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    ScaleSafeSplitRow(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            IconButton(onClick = ::requestClose) {
-                                Icon(Icons.Default.Close, contentDescription = "Close")
-                            }
-                            Text(
-                                text = if (initial == null) "New Note" else "Edit Note",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    val prefix = "${DateUtils.todayDdMmYyyy()} — "
-                                    body = if (body.isBlank()) prefix else "${body.trimEnd()}\n$prefix"
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp)
+                        leading = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text("+ Date line", fontSize = 11.sp, maxLines = 1, softWrap = false)
-                            }
-                            IconButton(
-                                onClick = { isPinned = !isPinned },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.PushPin,
-                                    contentDescription = if (isPinned) "Unpin" else "Pin",
-                                    tint = if (isPinned) NurseryColors.Maroon else NurseryColors.MutedInk,
-                                    modifier = Modifier.rotate(if (isPinned) 0f else 45f)
+                                IconButton(onClick = ::requestClose) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close")
+                                }
+                                Text(
+                                    text = if (initial == null) "New Note" else "Edit Note",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Button(
-                                onClick = {
-                                    val base = initial ?: GeneralNote()
-                                    onSave(
-                                        base.copy(
-                                            title = title,
-                                            body = body,
-                                            customerId = customerId,
-                                            customerName = customerName,
-                                            isPinned = isPinned
-                                        )
-                                    )
-                                },
-                                enabled = canSave,
-                                colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.height(36.dp)
+                        },
+                        trailing = {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text("Save", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                OutlinedButton(
+                                    onClick = {
+                                        val prefix = "${DateUtils.todayDdMmYyyy()} — "
+                                        body = if (body.isBlank()) prefix else "${body.trimEnd()}\n$prefix"
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.heightIn(min = 34.dp)
+                                ) {
+                                    Text("+ Date line", style = MaterialTheme.typography.labelSmall)
+                                }
+                                IconButton(
+                                    onClick = { isPinned = !isPinned },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.PushPin,
+                                        contentDescription = if (isPinned) "Unpin" else "Pin",
+                                        tint = if (isPinned) NurseryColors.Maroon else NurseryColors.MutedInk,
+                                        modifier = Modifier.rotate(if (isPinned) 0f else 45f)
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        val base = initial ?: GeneralNote()
+                                        onSave(
+                                            base.copy(
+                                                title = title,
+                                                body = body,
+                                                customerId = customerId,
+                                                customerName = customerName,
+                                                isPinned = isPinned
+                                            )
+                                        )
+                                    },
+                                    enabled = canSave,
+                                    colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    modifier = Modifier.heightIn(min = 36.dp)
+                                ) {
+                                    Text("Save", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
-                    }
+                    )
                 }
 
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(12.dp),
+                        .imePadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(
@@ -897,7 +822,7 @@ private fun NoteEditorDialog(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f)
+                            .heightIn(min = 180.dp, max = 360.dp)
                     )
                 }
             }
@@ -905,7 +830,7 @@ private fun NoteEditorDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun TodoEditorDialog(
     initial: TodoTask?,
@@ -976,16 +901,19 @@ private fun TodoEditorDialog(
                 )
 
                 Text("Priority", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = NurseryColors.MutedInk)
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     TodoPriority.entries.forEach { p ->
-                        FilterChip(
+                        CompactChip(
+                            label = p.label,
                             selected = priority == p,
                             onClick = { priority = p },
-                            label = { Text(p.label, maxLines = 1, softWrap = false, fontSize = 12.sp) },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f, fill = true)
+                                .defaultMinSize(minWidth = 84.dp)
                         )
                     }
                 }
@@ -1066,20 +994,16 @@ private fun TodoEditorDialog(
                 }
 
                 if (initial == null && pendingOrders.isNotEmpty()) {
+                    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
                     Text(
                         text = "Quick Reminder from Pending Order",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = NurseryColors.Maroon
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    val reminderContent: @Composable () -> Unit = {
                         pendingOrders.take(8).forEach { order ->
-                            FilterChip(
+                            CompactChip(
                                 selected = false,
                                 onClick = {
                                     val cName = order.customerName.trim()
@@ -1092,15 +1016,26 @@ private fun TodoEditorDialog(
                                     dueDate = order.dueDate
                                     priority = TodoPriority.HIGH
                                 },
-                                label = {
-                                    Text(
-                                        text = "#${order.memoNumber} ${order.customerName.ifBlank { "Order" }}",
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
+                                label = "#${order.memoNumber} ${order.customerName.ifBlank { "Order" }}"
                             )
+                        }
+                    }
+                    if (isLargeScale) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            reminderContent()
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            reminderContent()
                         }
                     }
                 }

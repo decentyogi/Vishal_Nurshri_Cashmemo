@@ -22,6 +22,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -111,11 +113,13 @@ import com.vishalnursery.cashmemo.domain.util.AiPrompts
 import com.vishalnursery.cashmemo.domain.util.AiTextParser
 import com.vishalnursery.cashmemo.domain.util.IndianCurrencyFormatter
 import com.vishalnursery.cashmemo.ui.components.AiPasteSheet
+import com.vishalnursery.cashmemo.ui.theme.CompactTokens
+import com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
 import com.vishalnursery.cashmemo.ui.viewmodel.ScannerUiState
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ScannerScreen(
     scannerState: ScannerUiState,
@@ -264,6 +268,8 @@ fun ScannerScreen(
         )
     }
 
+    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -271,12 +277,8 @@ fun ScannerScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Top Gemini Engine Status + New Blank Memo bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val hasKey = settings.geminiApiKey.isNotBlank()
+        val hasKey = settings.geminiApiKey.isNotBlank()
+        val topStatusPill: @Composable (Modifier) -> Unit = { pillModifier ->
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = if (hasKey) NurseryColors.BotanicalGreenLight else NurseryColors.MaroonLight,
@@ -284,10 +286,7 @@ fun ScannerScreen(
                     1.dp,
                     if (hasKey) NurseryColors.BotanicalGreen.copy(alpha = 0.4f) else NurseryColors.Maroon.copy(alpha = 0.4f)
                 ),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp)
-                    .clickable(onClick = onOpenApiKeySetup)
+                modifier = pillModifier.clickable(onClick = onOpenApiKeySetup)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -305,30 +304,44 @@ fun ScannerScreen(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = if (hasKey) NurseryColors.BotanicalGreen else NurseryColors.Maroon,
-                        maxLines = 1,
+                        maxLines = if (isLargeScale) 2 else 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-
+        }
+        val blankMemoButton: @Composable (Modifier) -> Unit = { btnModifier ->
             OutlinedButton(
                 onClick = onNewBlankMemo,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = btnModifier
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Blank Memo", maxLines = 1, softWrap = false)
+                Text("Blank Memo", maxLines = if (isLargeScale) 2 else 1, softWrap = isLargeScale)
+            }
+        }
+        if (isLargeScale) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                topStatusPill(Modifier.fillMaxWidth())
+                blankMemoButton(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                topStatusPill(Modifier.weight(1f).padding(end = 8.dp))
+                blankMemoButton(Modifier)
             }
         }
 
         // Engine switch + Translation Output Mode Bar + Paste AI text button
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        val engineStripContent: @Composable () -> Unit = {
             // Engine Switcher: Gemini | Other AI
             Row(
                 modifier = Modifier
@@ -371,14 +384,16 @@ fun ScannerScreen(
                 onClick = { onOpenAiPaste(null) },
                 shape = RoundedCornerShape(16.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.height(32.dp)
+                modifier = Modifier.heightIn(min = 32.dp)
             ) {
                 Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Paste AI text", style = MaterialTheme.typography.labelSmall)
             }
 
-            Spacer(Modifier.width(2.dp))
+            if (!isLargeScale) {
+                Spacer(Modifier.width(2.dp))
+            }
 
             Icon(
                 imageVector = Icons.Default.Translate,
@@ -394,11 +409,30 @@ fun ScannerScreen(
                         Text(
                             text = mode.label,
                             style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            softWrap = false
+                            maxLines = if (isLargeScale) 2 else 1,
+                            softWrap = isLargeScale
                         )
                     }
                 )
+            }
+        }
+        if (isLargeScale) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                engineStripContent()
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                engineStripContent()
             }
         }
 
@@ -502,33 +536,11 @@ fun ScannerScreen(
         }
 
         // Bottom Camera & Gallery Controls
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedButton(
-                onClick = {
-                    galleryLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
-                enabled = !scannerState.isProcessingOcr,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Gallery", maxLines = 1, softWrap = false)
-            }
-
-            FloatingActionButton(
-                onClick = {
-                    if (scannerState.isProcessingOcr) return@FloatingActionButton
-                    if (!hasCameraPermission) {
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
-                        return@FloatingActionButton
-                    }
+        val captureAction: () -> Unit = {
+            if (!scannerState.isProcessingOcr) {
+                if (!hasCameraPermission) {
+                    permissionLauncher.launch(Manifest.permission.CAMERA)
+                } else {
                     val photoFile = File(context.cacheDir, "scan_${System.currentTimeMillis()}.jpg")
                     val outputOptions = ImageCapture.OutputFileOptions.Builder(photoFile).build()
                     imageCapture.takePicture(
@@ -545,22 +557,79 @@ fun ScannerScreen(
                             }
                         }
                     )
-                },
-                containerColor = NurseryColors.Maroon,
-                contentColor = Color.White
-            ) {
-                Icon(Icons.Default.CameraAlt, contentDescription = "Capture Cashmemo")
+                }
             }
-
+        }
+        val galleryBtn: @Composable (Modifier) -> Unit = { btnMod ->
+            OutlinedButton(
+                onClick = {
+                    galleryLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                enabled = !scannerState.isProcessingOcr,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                modifier = btnMod
+            ) {
+                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Gallery", maxLines = if (isLargeScale) 2 else 1, softWrap = isLargeScale)
+            }
+        }
+        val reviewBtn: @Composable (Modifier) -> Unit = { btnMod ->
             Button(
                 onClick = onOpenReview,
                 colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.BotanicalGreen),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                modifier = Modifier.weight(1f)
+                modifier = btnMod
             ) {
                 Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Review", maxLines = 1, softWrap = false)
+                Text("Review", maxLines = if (isLargeScale) 2 else 1, softWrap = isLargeScale)
+            }
+        }
+        if (isLargeScale) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = captureAction,
+                    colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = "Capture Cashmemo")
+                    Spacer(Modifier.width(8.dp))
+                    Text("Capture Cashmemo", fontWeight = FontWeight.Bold)
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    galleryBtn(Modifier.weight(1f, fill = true))
+                    reviewBtn(Modifier.weight(1f, fill = true))
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                galleryBtn(Modifier.weight(1f))
+
+                FloatingActionButton(
+                    onClick = captureAction,
+                    containerColor = NurseryColors.Maroon,
+                    contentColor = Color.White
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = "Capture Cashmemo")
+                }
+
+                reviewBtn(Modifier.weight(1f))
             }
         }
 
@@ -576,9 +645,10 @@ fun ScannerScreen(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Row(
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Button(
                             onClick = { onOpenAiPaste(scannerState.lastImageUri.takeIf { it.isNotBlank() }) },

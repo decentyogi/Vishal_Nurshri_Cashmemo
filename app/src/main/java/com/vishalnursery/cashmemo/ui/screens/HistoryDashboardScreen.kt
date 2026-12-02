@@ -803,6 +803,7 @@ fun HistoryDashboardScreen(
                             )
                         }
                     }
+                    }
                 }
             }
         }

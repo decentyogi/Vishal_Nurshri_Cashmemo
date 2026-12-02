@@ -55,7 +55,7 @@ class DraftStoreTest {
             customerMobile = "9000000000",
             customerAddress = "Sample Village",
             items = listOf(
-                MemoItem(id = "i1", serialNo = 1, description = "Mango / आम", quantity = 5.0, rate = 120.0, amount = 600.0)
+                MemoItem(id = "i1", serialNo = 1, description = "Mango / आम", quantity = 5.0, rate = 120.0)
             ),
             discountText = "50",
             discountType = DiscountType.AMOUNT,

@@ -10,6 +10,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.QrCode2
@@ -100,14 +103,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.gson.Gson
 import com.vishalnursery.cashmemo.BuildConfig
+import com.vishalnursery.cashmemo.data.local.DraftStore
+import com.vishalnursery.cashmemo.data.local.FontDownloader
+import com.vishalnursery.cashmemo.data.local.SettingsFormDraft
 import com.vishalnursery.cashmemo.data.repository.SyncMode
 import com.vishalnursery.cashmemo.data.repository.SyncScopes
-import com.vishalnursery.cashmemo.domain.model.AppFontOption
-import com.vishalnursery.cashmemo.domain.model.AppFontScalePreset
 import com.vishalnursery.cashmemo.domain.model.AppearanceSettings
 import com.vishalnursery.cashmemo.domain.model.BillExportLayout
 import com.vishalnursery.cashmemo.domain.model.BusinessSettings
+import com.vishalnursery.cashmemo.domain.model.FontCatalogEntry
+import com.vishalnursery.cashmemo.domain.model.FontDownloadState
 import com.vishalnursery.cashmemo.domain.model.RateNameStyle
 import com.vishalnursery.cashmemo.domain.model.ScanEngine
 import com.vishalnursery.cashmemo.domain.model.TranslationMode
@@ -117,8 +124,10 @@ import com.vishalnursery.cashmemo.domain.sync.FirstTimeMode
 import com.vishalnursery.cashmemo.ui.components.AppearanceSettingsSection
 import com.vishalnursery.cashmemo.ui.components.CentralSyncSettingsSection
 import com.vishalnursery.cashmemo.ui.components.ConflictsListBottomSheet
+import com.vishalnursery.cashmemo.ui.components.DraftRestoredChip
 import com.vishalnursery.cashmemo.ui.components.DuplicateNumberBottomSheet
 import com.vishalnursery.cashmemo.ui.components.FirstTimeSyncSetupBottomSheet
+import com.vishalnursery.cashmemo.ui.components.FontPickerDialog
 import com.vishalnursery.cashmemo.ui.components.LocalBottomOverlayInset
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
 import com.vishalnursery.cashmemo.ui.components.SettingsSection
@@ -126,7 +135,10 @@ import com.vishalnursery.cashmemo.ui.components.SettingsSwitchRow
 import com.vishalnursery.cashmemo.ui.components.SettingsTextField
 import com.vishalnursery.cashmemo.ui.components.SyncActionTile
 import com.vishalnursery.cashmemo.ui.components.UpiQrDialog
+import com.vishalnursery.cashmemo.ui.components.rememberFallbackVerticalOverscrollModifier
+import com.vishalnursery.cashmemo.ui.theme.FontDescriptor
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
+import com.vishalnursery.cashmemo.ui.theme.rememberAnimationsEnabled
 import com.vishalnursery.cashmemo.ui.viewmodel.CentralSyncUiState
 import com.vishalnursery.cashmemo.ui.viewmodel.SyncDryRunResult
 import com.vishalnursery.cashmemo.ui.viewmodel.UpdateState
@@ -140,13 +152,23 @@ import java.util.Locale
 fun SettingsScreen(
     settings: BusinessSettings,
     appearance: AppearanceSettings = AppearanceSettings(),
-    customTypeface: android.graphics.Typeface? = null,
-    onSelectScalePreset: (AppFontScalePreset) -> Unit = {},
+    activeFontDescriptor: FontDescriptor? = null,
+    catalogEntries: List<FontCatalogEntry> = emptyList(),
+    downloadedFontIds: Set<String> = emptySet(),
+    downloadStates: Map<String, FontDownloadState> = emptyMap(),
+    downloadedStats: Pair<Int, Long> = 0 to 0L,
+    resolveDownloadedDescriptor: (String) -> FontDescriptor? = { null },
     onChangeCustomScale: (Float) -> Unit = {},
-    onSelectFontOption: (AppFontOption) -> Unit = {},
+    onSelectBuiltInOrCustomFont: (String) -> Unit = {},
+    onSelectOrDownloadCatalogFont: (FontCatalogEntry) -> Unit = {},
+    onRetryFontDownload: (FontCatalogEntry) -> Unit = {},
+    onCancelFontDownload: (String) -> Unit = {},
+    onDeleteDownloadedFont: (String) -> Unit = {},
+    onDeleteAllDownloadedFonts: () -> Unit = {},
     onImportCustomFont: (android.net.Uri) -> Unit = {},
     onRemoveCustomFont: () -> Unit = {},
     onResetAppearance: () -> Unit = {},
+    draftStore: DraftStore? = null,
     centralSync: CentralSyncUiState = CentralSyncUiState(),
     openCentralSyncNonce: Int = 0,
     onToggleCentralSync: (Boolean) -> Unit = {},
@@ -173,6 +195,7 @@ fun SettingsScreen(
     onConfirmDryRun: () -> Unit,
     onDismissDryRun: () -> Unit,
     onRestoreSnapshot: (File) -> Unit,
+    onExportCsvReport: () -> Unit = {},
     onExportJsonBackup: () -> Unit,
     onImportJsonBackup: (String) -> Unit,
     updateState: UpdateState = UpdateState.Idle,
@@ -184,20 +207,57 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val animationsEnabled = rememberAnimationsEnabled()
 
     var baseline by remember { mutableStateOf(settings.normalized()) }
-    var draft by remember { mutableStateOf(baseline) }
-    var nextMemoText by remember { mutableStateOf(baseline.nextMemoNumber.toString()) }
+    val settingsGson = remember { Gson() }
+    val initialSavedFormDraft = remember(draftStore) { draftStore?.readSettingsForm() }
+    var draftRestored by rememberSaveable { mutableStateOf(initialSavedFormDraft != null) }
+    var draftJson by rememberSaveable {
+        mutableStateOf(
+            initialSavedFormDraft?.let { settingsGson.toJson(it) }
+                ?: settingsGson.toJson(
+                    SettingsFormDraft.fromSettings(
+                        baseline,
+                        baseline.nextMemoNumber.toString(),
+                        0L
+                    )
+                )
+        )
+    }
+    var draft by remember {
+        mutableStateOf(
+            runCatching { settingsGson.fromJson(draftJson, SettingsFormDraft::class.java) }
+                .getOrNull()?.overlayOn(baseline) ?: baseline
+        )
+    }
+    var nextMemoText by rememberSaveable {
+        mutableStateOf(initialSavedFormDraft?.nextMemoText ?: baseline.nextMemoNumber.toString())
+    }
 
     val parsedNext = nextMemoText.toIntOrNull()?.coerceAtLeast(1) ?: draft.nextMemoNumber
     val isModified = draft.normalized().copy(nextMemoNumber = parsedNext) != baseline
 
+    LaunchedEffect(draft, nextMemoText, isModified) {
+        val currentFormDraft = SettingsFormDraft.fromSettings(draft, nextMemoText, System.currentTimeMillis())
+        draftJson = settingsGson.toJson(currentFormDraft)
+        if (isModified) {
+            draftStore?.scheduleSaveSettingsForm(currentFormDraft)
+        } else if (!draftRestored) {
+            draftStore?.clearSettingsForm()
+        }
+    }
+
     LaunchedEffect(settings) {
         val norm = settings.normalized()
+        val wasModifiedBeforeUpdate = draft.normalized().copy(nextMemoNumber = parsedNext) != baseline
         baseline = norm
-        if (!isModified) {
+        if (!wasModifiedBeforeUpdate) {
             draft = norm
             nextMemoText = norm.nextMemoNumber.toString()
+        } else {
+            // Keep restored/dirty edits while preserving refreshed secret keys (e.g. Gemini API key)
+            draft = draft.copy(geminiApiKey = norm.geminiApiKey)
         }
     }
 
@@ -212,28 +272,31 @@ fun SettingsScreen(
                 draft = clean
                 nextMemoText = clean.nextMemoNumber.toString()
                 baseline = clean
+                draftRestored = false
+                draftStore?.clearSettingsForm()
                 onDone()
             }
         }
     }
 
-    var syncBills by remember { mutableStateOf(true) }
-    var syncCustomers by remember { mutableStateOf(true) }
-    var syncRates by remember { mutableStateOf(true) }
-    var syncSettings by remember { mutableStateOf(false) }
+    var syncBills by rememberSaveable { mutableStateOf(true) }
+    var syncCustomers by rememberSaveable { mutableStateOf(true) }
+    var syncRates by rememberSaveable { mutableStateOf(true) }
+    var syncSettings by rememberSaveable { mutableStateOf(false) }
 
-    var isAdvancedSyncOpen by remember { mutableStateOf(false) }
-    var showSnapshotPicker by remember { mutableStateOf(false) }
-    var showReplaceDialog by remember { mutableStateOf(false) }
-    var pendingReplaceMode by remember { mutableStateOf<SyncMode?>(null) }
-    var replaceConfirmText by remember { mutableStateOf("") }
+    var isAdvancedSyncOpen by rememberSaveable { mutableStateOf(false) }
+    var showSnapshotPicker by rememberSaveable { mutableStateOf(false) }
+    var showReplaceDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingReplaceMode by rememberSaveable { mutableStateOf<SyncMode?>(null) }
+    var replaceConfirmText by rememberSaveable { mutableStateOf("") }
     var showApiKey by remember { mutableStateOf(false) }
-    var showQrManager by remember { mutableStateOf(false) }
-    var showDiscardDialog by remember { mutableStateOf(false) }
+    var showQrManager by rememberSaveable { mutableStateOf(false) }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+    var showFontPicker by rememberSaveable { mutableStateOf(false) }
 
     // Section expanded states (rememberSaveable)
-    var appearanceExpanded by rememberSaveable { mutableStateOf(true) }
-    var shopExpanded by rememberSaveable { mutableStateOf(true) }
+    var appearanceExpanded by rememberSaveable { mutableStateOf(false) }
+    var shopExpanded by rememberSaveable { mutableStateOf(false) }
     var upiExpanded by rememberSaveable { mutableStateOf(false) }
     var aiExpanded by rememberSaveable { mutableStateOf(false) }
     var centralSyncExpanded by rememberSaveable { mutableStateOf(false) }
@@ -280,7 +343,7 @@ fun SettingsScreen(
     if (showDiscardDialog) {
         AlertDialog(
             onDismissRequest = { showDiscardDialog = false },
-            title = { Text("Unsaved changes") },
+            title = { Text("Discard Changes?") },
             text = { Text("You have unsaved changes in Settings. Do you want to save or discard them?") },
             confirmButton = {
                 Row(
@@ -292,6 +355,8 @@ fun SettingsScreen(
                             showDiscardDialog = false
                             draft = baseline
                             nextMemoText = baseline.nextMemoNumber.toString()
+                            draftRestored = false
+                            draftStore?.clearSettingsForm()
                             onClose()
                         }
                     ) {
@@ -311,7 +376,7 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDiscardDialog = false }) {
-                    Text("Keep editing")
+                    Text("Keep Editing")
                 }
             }
         )
@@ -353,12 +418,53 @@ fun SettingsScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    if (showFontPicker) {
+        val isDeviceOnline = remember(showFontPicker, downloadStates) {
+            FontDownloader.isNetworkOnline(context)
+        }
+        FontPickerDialog(
+            appearance = appearance,
+            activeDescriptor = activeFontDescriptor,
+            catalogEntries = catalogEntries,
+            downloadedFontIds = downloadedFontIds,
+            downloadStates = downloadStates,
+            downloadedStats = downloadedStats,
+            isOnline = isDeviceOnline,
+            resolveDownloadedDescriptor = resolveDownloadedDescriptor,
+            onSelectBuiltInOrCustom = onSelectBuiltInOrCustomFont,
+            onSelectOrDownloadCatalog = onSelectOrDownloadCatalogFont,
+            onRetryDownload = onRetryFontDownload,
+            onCancelDownload = onCancelFontDownload,
+            onDeleteDownloadedFont = onDeleteDownloadedFont,
+            onDeleteAllDownloadedFonts = onDeleteAllDownloadedFonts,
+            onPickCustomFont = {
+                customFontLauncher.launch(
+                    arrayOf(
+                        "font/ttf",
+                        "font/otf",
+                        "application/x-font-ttf",
+                        "application/x-font-opentype",
+                        "application/octet-stream",
+                        "*/*"
+                    )
+                )
+            },
+            onRemoveCustomFont = onRemoveCustomFont,
+            onDismiss = { showFontPicker = false }
+        )
+    }
+
+    val scrollState = rememberScrollState()
+    val (overscrollModifier, _) = rememberFallbackVerticalOverscrollModifier(
+        canScroll = { scrollState.maxValue > 0 }
+    )
+
+    Box(modifier = modifier.fillMaxSize().then(overscrollModifier)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
                 .padding(bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -386,43 +492,38 @@ fun SettingsScreen(
                         color = NurseryColors.DarkInk
                     )
                     Text(
-                        text = "Appearance, shop, AI scanning, sync and backup",
+                        text = "Appearance, Shop, AI Scanning, Sync And Backup",
                         style = MaterialTheme.typography.labelSmall,
                         color = NurseryColors.MutedInk
                     )
                 }
             }
 
+            DraftRestoredChip(
+                visible = draftRestored && isModified,
+                onDiscard = {
+                    draft = baseline
+                    nextMemoText = baseline.nextMemoNumber.toString()
+                    draftRestored = false
+                    draftStore?.clearSettingsForm()
+                }
+            )
+
             // B.0 Device-local Appearance Section (Top card)
             AppearanceSettingsSection(
                 appearance = appearance,
-                customTypeface = customTypeface,
-                businessSettings = draft,
+                activeDescriptor = activeFontDescriptor,
                 expanded = appearanceExpanded,
                 onToggleExpanded = { appearanceExpanded = !appearanceExpanded },
-                onSelectScalePreset = onSelectScalePreset,
                 onChangeCustomScale = onChangeCustomScale,
-                onSelectFontOption = onSelectFontOption,
-                onPickCustomFont = {
-                    customFontLauncher.launch(
-                        arrayOf(
-                            "font/ttf",
-                            "font/otf",
-                            "application/x-font-ttf",
-                            "application/x-font-opentype",
-                            "application/octet-stream",
-                            "*/*"
-                        )
-                    )
-                },
-                onRemoveCustomFont = onRemoveCustomFont,
+                onOpenFontPicker = { showFontPicker = true },
                 onResetToDefault = onResetAppearance
             )
 
-            // B.1 Shop & bill Section
+            // B.1 Shop & Bill Section
             val shopSummary = "${draft.shopNameEnglish} • ${draft.billExportLayout.shortLabel}"
             SettingsSection(
-                title = "Shop & bill",
+                title = "Shop & Bill",
                 summary = shopSummary,
                 icon = Icons.Default.Store,
                 expanded = shopExpanded,
@@ -431,12 +532,12 @@ fun SettingsScreen(
                 SettingsTextField(
                     value = draft.shopNameHindi,
                     onValueChange = { draft = draft.copy(shopNameHindi = it) },
-                    label = "Shop name (Hindi)"
+                    label = "Shop Name (Hindi)"
                 )
                 SettingsTextField(
                     value = draft.shopNameEnglish,
                     onValueChange = { draft = draft.copy(shopNameEnglish = it) },
-                    label = "Shop name (English)"
+                    label = "Shop Name (English)"
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -466,7 +567,7 @@ fun SettingsScreen(
                                 val filtered = input.uppercase().filter { it.isLetterOrDigit() }.take(15)
                                 draft = draft.copy(gstin = filtered)
                             },
-                            label = "GSTIN (optional)",
+                            label = "GSTIN (Optional)",
                             isError = !isGstinValid,
                             supportingText = if (!isGstinValid) {
                                 { Text("Enter 15 letters/digits or leave blank", color = NurseryColors.DueRed, fontSize = 11.sp) }
@@ -477,19 +578,19 @@ fun SettingsScreen(
                 SettingsTextField(
                     value = nextMemoText,
                     onValueChange = { nextMemoText = it.filter { ch -> ch.isDigit() } },
-                    label = "Next memo no.",
+                    label = "Next Memo No.",
                     keyboardType = KeyboardType.Number
                 )
                 SettingsTextField(
                     value = draft.termsNote,
                     onValueChange = { draft = draft.copy(termsNote = it) },
-                    label = "Bill footer message",
+                    label = "Bill Footer Message",
                     singleLine = false,
                     maxLines = 3
                 )
 
                 Text(
-                    text = "Default bill layout:",
+                    text = "Default Bill Layout",
                     style = MaterialTheme.typography.bodySmall,
                     color = NurseryColors.MutedInk,
                     modifier = Modifier.padding(top = 4.dp)
@@ -513,7 +614,7 @@ fun SettingsScreen(
             }
 
             // B.2 UPI & QR Section
-            val upiSummary = if (draft.upiVpa.isNotBlank()) draft.upiVpa else "Not set"
+            val upiSummary = if (draft.upiVpa.isNotBlank()) draft.upiVpa else "Not Set"
             SettingsSection(
                 title = "UPI & QR",
                 summary = upiSummary,
@@ -529,7 +630,7 @@ fun SettingsScreen(
                 SettingsTextField(
                     value = draft.upiDefaultNote,
                     onValueChange = { draft = draft.copy(upiDefaultNote = it) },
-                    label = "Default UPI note (optional)"
+                    label = "Default UPI Note (Optional)"
                 )
                 OutlinedButton(
                     onClick = { showQrManager = true },
@@ -544,14 +645,14 @@ fun SettingsScreen(
                 }
             }
 
-            // B.3 AI scanning Section
+            // B.3 AI Scanning Section
             val aiSummary = if (draft.scanEngine == ScanEngine.OTHER_AI) {
                 "Other AI"
             } else {
-                "Gemini • ${draft.geminiModel} • ${if (draft.geminiApiKey.isNotBlank()) "key saved" else "no key"}"
+                "Gemini • ${draft.geminiModel} • ${if (draft.geminiApiKey.isNotBlank()) "Key Saved" else "No Key"}"
             }
             SettingsSection(
-                title = "AI scanning",
+                title = "AI Scanning",
                 summary = aiSummary,
                 icon = Icons.Default.AutoAwesome,
                 expanded = aiExpanded,
@@ -602,7 +703,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = draft.geminiApiKey,
                     onValueChange = { draft = draft.copy(geminiApiKey = it) },
-                    label = { Text("Gemini API key") },
+                    label = { Text("Gemini API Key") },
                     singleLine = true,
                     visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
@@ -634,7 +735,7 @@ fun SettingsScreen(
                         SettingsTextField(
                             value = draft.geminiModel,
                             onValueChange = { draft = draft.copy(geminiModel = it) },
-                            label = "Gemini model"
+                            label = "Gemini Model"
                         )
                     }
                     OutlinedButton(
@@ -670,7 +771,7 @@ fun SettingsScreen(
                 }
 
                 // Memo item names chips (TranslationMode)
-                Text("Memo item names:", style = MaterialTheme.typography.bodySmall, color = NurseryColors.MutedInk)
+                Text("Memo Item Names", style = MaterialTheme.typography.bodySmall, color = NurseryColors.MutedInk)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TranslationMode.entries.forEach { mode ->
                         FilterChip(
@@ -686,7 +787,7 @@ fun SettingsScreen(
                 }
 
                 // Plant names in rate lists chips (RateNameStyle)
-                Text("Plant names in rate lists:", style = MaterialTheme.typography.bodySmall, color = NurseryColors.MutedInk)
+                Text("Plant Names In Rate Lists", style = MaterialTheme.typography.bodySmall, color = NurseryColors.MutedInk)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     RateNameStyle.entries.forEach { style ->
                         FilterChip(
@@ -716,15 +817,15 @@ fun SettingsScreen(
                 modifier = Modifier.bringIntoViewRequester(centralSyncBringIntoViewRequester)
             )
 
-            // B.4 Web sync Section
+            // B.4 Web Sync Section
             val serverSummary = if (draft.serverBaseUrl.isNotBlank()) {
                 val host = draft.serverBaseUrl.removePrefix("http://").removePrefix("https://").take(25)
                 "$host • $lastSyncStatus"
             } else {
-                "Not set up"
+                "Not Set Up"
             }
             SettingsSection(
-                title = "Web sync",
+                title = "Web Sync",
                 summary = serverSummary,
                 icon = Icons.Default.CloudSync,
                 expanded = syncExpanded,
@@ -751,10 +852,10 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Test connection")
+                    Text("Test Connection")
                 }
 
-                Text("Include:", style = MaterialTheme.typography.bodySmall, color = NurseryColors.MutedInk)
+                Text("Include", style = MaterialTheme.typography.bodySmall, color = NurseryColors.MutedInk)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     FilterChip(
                         selected = syncBills,
@@ -777,7 +878,7 @@ fun SettingsScreen(
                     FilterChip(
                         selected = syncRates,
                         onClick = { syncRates = !syncRates },
-                        label = { Text("Plant rates", fontSize = 12.sp) },
+                        label = { Text("Plant Rates", fontSize = 12.sp) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = NurseryColors.GreenSoft,
                             selectedLabelColor = NurseryColors.GreenHeader
@@ -786,7 +887,7 @@ fun SettingsScreen(
                     FilterChip(
                         selected = syncSettings,
                         onClick = { syncSettings = !syncSettings },
-                        label = { Text("Shop settings", fontSize = 12.sp) },
+                        label = { Text("Shop Settings", fontSize = 12.sp) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = NurseryColors.GreenSoft,
                             selectedLabelColor = NurseryColors.GreenHeader
@@ -803,21 +904,21 @@ fun SettingsScreen(
                 }
 
                 SyncActionTile(
-                    title = "Push to web",
+                    title = "Push To Web",
                     description = "Send this phone's data to the web. Adds and updates only.",
                     icon = Icons.Default.CloudUpload,
                     onClick = { triggerSync(SyncMode.PUSH) },
                     enabled = canSync
                 )
                 SyncActionTile(
-                    title = "Pull from web",
+                    title = "Pull From Web",
                     description = "Bring web data to this phone. Adds and updates only.",
                     icon = Icons.Default.CloudDownload,
                     onClick = { triggerSync(SyncMode.PULL) },
                     enabled = canSync
                 )
                 SyncActionTile(
-                    title = "Sync both ways",
+                    title = "Sync Both Ways",
                     description = "Merge both sides. Newest edit wins. Nothing is deleted.",
                     icon = Icons.Default.Sync,
                     onClick = { triggerSync(SyncMode.BOTH_WAYS) },
@@ -843,7 +944,7 @@ fun SettingsScreen(
                 }
 
                 SettingsSwitchRow(
-                    title = "Auto-sync bills when saving",
+                    title = "Auto-Sync Bills When Saving",
                     subtitle = "Silently sends new bills to web server",
                     checked = draft.autoSyncEnabled,
                     onCheckedChange = { draft = draft.copy(autoSyncEnabled = it) }
@@ -851,7 +952,7 @@ fun SettingsScreen(
 
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "Last sync: $lastSyncStatus",
+                        text = "Last Sync: $lastSyncStatus",
                         style = MaterialTheme.typography.bodySmall,
                         color = NurseryColors.MutedInk,
                         maxLines = 2
@@ -919,7 +1020,7 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("Make web match this phone", fontWeight = FontWeight.Bold)
+                                    Text("Make Web Match This Phone", fontWeight = FontWeight.Bold)
                                     Text("Deletes web records that are not on this phone", fontSize = 11.sp, color = NurseryColors.MutedInk)
                                 }
                             }
@@ -936,7 +1037,7 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("Make this phone match the web", fontWeight = FontWeight.Bold)
+                                    Text("Make This Phone Match The Web", fontWeight = FontWeight.Bold)
                                     Text("Deletes phone records that are not on the web", fontSize = 11.sp, color = NurseryColors.MutedInk)
                                 }
                             }
@@ -945,14 +1046,25 @@ fun SettingsScreen(
                 }
             }
 
-            // B.5 Backup & restore Section
+            // B.5 Backup & Restore Section
             SettingsSection(
-                title = "Backup & restore",
-                summary = "Export or restore JSON",
+                title = "Backup & Restore",
+                summary = "Export CSV, Backup Or Restore JSON",
                 icon = Icons.Default.Backup,
                 expanded = backupExpanded,
                 onToggle = { backupExpanded = !backupExpanded }
             ) {
+                OutlinedButton(
+                    onClick = onExportCsvReport,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Export Sales CSV", fontWeight = FontWeight.SemiBold)
+                }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -992,7 +1104,7 @@ fun SettingsScreen(
 
             // 6. App Updates Section (GitHub Releases)
             SettingsSection(
-                title = "App updates",
+                title = "App Updates",
                 summary = "GitHub Releases (v${BuildConfig.VERSION_NAME})",
                 icon = Icons.Default.CloudDownload,
                 expanded = updatesExpanded,
@@ -1146,7 +1258,7 @@ fun SettingsScreen(
                                 .defaultMinSize(minWidth = 140.dp)
                                 .heightIn(min = 40.dp)
                         ) {
-                            Text(if (updateState is UpdateState.Checking) "Checking..." else "Check for updates")
+                            Text(if (updateState is UpdateState.Checking) "Checking…" else "Check For Updates")
                         }
                     }
                 }
@@ -1165,8 +1277,8 @@ fun SettingsScreen(
         // C. Bottom Unsaved Changes Bar
         AnimatedVisibility(
             visible = isModified,
-            enter = slideInVertically(initialOffsetY = { it }),
-            exit = slideOutVertically(targetOffsetY = { it }),
+            enter = if (animationsEnabled) slideInVertically(initialOffsetY = { it }) else EnterTransition.None,
+            exit = if (animationsEnabled) slideOutVertically(targetOffsetY = { it }) else ExitTransition.None,
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             Surface(
@@ -1200,7 +1312,7 @@ fun SettingsScreen(
                                         .background(NurseryColors.Maroon, CircleShape)
                                 )
                                 Text(
-                                    text = "Unsaved changes",
+                                    text = "Unsaved Changes",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = NurseryColors.DarkInk,
@@ -1218,6 +1330,8 @@ fun SettingsScreen(
                                     onClick = {
                                         draft = baseline
                                         nextMemoText = baseline.nextMemoNumber.toString()
+                                        draftRestored = false
+                                        draftStore?.clearSettingsForm()
                                     },
                                     shape = CircleShape,
                                     border = BorderStroke(1.dp, NurseryColors.Maroon),
@@ -1313,7 +1427,7 @@ fun SettingsScreen(
             icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = NurseryColors.DueRed) },
             title = {
                 Text(
-                    text = if (isWebTarget) "Replace Web with Phone?" else "Replace Phone with Web?",
+                    text = if (isWebTarget) "Replace Web With Phone?" else "Replace Phone With Web?",
                     fontWeight = FontWeight.Bold,
                     color = NurseryColors.DueRed
                 )
@@ -1354,7 +1468,7 @@ fun SettingsScreen(
                     enabled = replaceConfirmText.trim() == "REPLACE",
                     colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.DueRed)
                 ) {
-                    Text("Proceed with Replace")
+                    Text("Proceed With Replace")
                 }
             },
             dismissButton = {
@@ -1533,7 +1647,7 @@ fun SyncDryRunBottomSheet(
                         ),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Proceed with Sync")
+                        Text("Proceed With Sync")
                     }
                 } else {
                     Button(

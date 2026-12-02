@@ -40,12 +40,15 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -54,11 +57,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vishalnursery.cashmemo.data.local.AppearancePreferencesStore
-import com.vishalnursery.cashmemo.domain.model.AppFontOption
-import com.vishalnursery.cashmemo.domain.model.AppFontScalePreset
-import com.vishalnursery.cashmemo.domain.model.AppearanceSettings
+import com.vishalnursery.cashmemo.data.local.DraftStore
+import com.vishalnursery.cashmemo.data.local.UpdaterPreferencesStore
+import com.vishalnursery.cashmemo.data.update.UpdateChecker
+import com.vishalnursery.cashmemo.ui.components.BeforeYouInstallSheet
 import com.vishalnursery.cashmemo.ui.components.BillDocumentRenderer
 import com.vishalnursery.cashmemo.ui.components.CashmemoPrintHelper
 import com.vishalnursery.cashmemo.ui.components.LocalBottomOverlayInset
@@ -93,13 +100,18 @@ class MainActivity : ComponentActivity() {
         val app = application as CashmemoApplication
         setContent {
             val appearance by app.appearancePreferencesStore.appearanceState.collectAsState()
-            val customTypeface by app.appearancePreferencesStore.customTypeface.collectAsState()
+            val activeFontDescriptor by app.appearancePreferencesStore.activeFontDescriptor.collectAsState()
             CashmemoTheme(
                 appearance = appearance,
-                customTypeface = customTypeface
+                activeFontDescriptor = activeFontDescriptor
             ) {
                 val viewModel: CashmemoViewModel = viewModel(
-                    factory = CashmemoViewModel.Factory(app.repository, app.geminiVisionService, app.syncController)
+                    factory = CashmemoViewModel.Factory(
+                        repository = app.repository,
+                        geminiService = app.geminiVisionService,
+                        syncController = app.syncController,
+                        draftStore = app.draftStore
+                    )
                 )
                 val notesViewModel: NotesViewModel = viewModel(
                     factory = NotesViewModel.Factory(app.notesRepository)
@@ -107,7 +119,9 @@ class MainActivity : ComponentActivity() {
                 CashmemoAppRoot(
                     viewModel = viewModel,
                     notesViewModel = notesViewModel,
-                    appearanceStore = app.appearancePreferencesStore
+                    appearanceStore = app.appearancePreferencesStore,
+                    updaterStore = app.updaterPreferencesStore,
+                    draftStore = app.draftStore
                 )
             }
         }
@@ -119,16 +133,36 @@ class MainActivity : ComponentActivity() {
 fun CashmemoAppRoot(
     viewModel: CashmemoViewModel,
     notesViewModel: NotesViewModel,
-    appearanceStore: AppearancePreferencesStore
+    appearanceStore: AppearancePreferencesStore,
+    updaterStore: UpdaterPreferencesStore,
+    draftStore: DraftStore
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val notesUiState by notesViewModel.uiState.collectAsState()
     val appearance by appearanceStore.appearanceState.collectAsState()
-    val customTypeface by appearanceStore.customTypeface.collectAsState()
+    val activeFontDescriptor by appearanceStore.activeFontDescriptor.collectAsState()
+    val catalogEntries by appearanceStore.catalogEntries.collectAsState()
+    val downloadedFontIds by appearanceStore.downloadedFontIds.collectAsState()
+    val downloadStates by appearanceStore.downloadStates.collectAsState()
+    val downloadedStats by appearanceStore.downloadedStats.collectAsState()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val bottomOverlayInset = remember { mutableStateOf(0.dp) }
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var pendingPlayProtectApkPath by rememberSaveable { mutableStateOf<String?>(null) }
+
+    DisposableEffect(lifecycleOwner, draftStore) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                draftStore.flushAllBlocking()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     LaunchedEffect(appearanceStore) {
         appearanceStore.consumePendingStartupMessage()?.let { msg ->
@@ -193,6 +227,13 @@ fun CashmemoAppRoot(
                     mimeType = event.mimeType,
                     content = event.content
                 )
+                is UiEvent.RequestApkInstall -> {
+                    if (updaterStore.shouldShowPlayProtectNotice()) {
+                        pendingPlayProtectApkPath = event.apkFile.absolutePath
+                    } else {
+                        UpdateChecker.installApk(context, event.apkFile)
+                    }
+                }
             }
         }
     }
@@ -215,7 +256,7 @@ fun CashmemoAppRoot(
             val info = uiState.startupUpdateInfo!!
             AlertDialog(
                 onDismissRequest = viewModel::dismissStartupUpdateDialog,
-                title = { Text("Update available: v${info.version}") },
+                title = { Text("Update Available: v${info.version}") },
                 text = {
                     Text("A newer version of Vishal Nursery Cashmemo is available. Do you want to download and install the update now?")
                 },
@@ -227,13 +268,29 @@ fun CashmemoAppRoot(
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.BotanicalGreen)
                     ) {
-                        Text("Update now")
+                        Text("Update Now")
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = viewModel::dismissStartupUpdateDialog) {
                         Text("Later")
                     }
+                }
+            )
+        }
+
+        // Play Protect notice bottom sheet before APK installer launch
+        pendingPlayProtectApkPath?.let { apkPath ->
+            BeforeYouInstallSheet(
+                onContinue = { dontShowAgain ->
+                    if (dontShowAgain) {
+                        updaterStore.setDontShowPlayProtectNotice(true)
+                    }
+                    pendingPlayProtectApkPath = null
+                    UpdateChecker.installApk(context, java.io.File(apkPath))
+                },
+                onCancel = {
+                    pendingPlayProtectApkPath = null
                 }
             )
         }
@@ -324,6 +381,7 @@ fun CashmemoAppRoot(
                             status = uiState.centralSync.status,
                             onClick = viewModel::openCentralSyncSettings,
                             iconOnly = isLargeScale,
+                            remotePulseAtMs = uiState.centralSync.remotePulseAtMs,
                             modifier = Modifier.padding(end = 2.dp)
                         )
                         IconButton(onClick = { viewModel.navigateTo(AppDestination.SETTINGS) }) {
@@ -369,6 +427,9 @@ fun CashmemoAppRoot(
                 AppDestination.SCANNER -> ScannerScreen(
                     scannerState = uiState.scanner,
                     settings = uiState.settings,
+                    scannerDraftRestored = uiState.scannerDraftRestored,
+                    onDiscardRestoredDraft = viewModel::discardRestoredScannerDraft,
+                    onUpdatePendingAiReview = viewModel::updatePendingAiReviewDraft,
                     onSelectScanEngine = viewModel::setScanEngine,
                     onSelectTranslationMode = viewModel::setTranslationMode,
                     onImageCaptured = viewModel::processImageForOcr,
@@ -394,6 +455,8 @@ fun CashmemoAppRoot(
                     plantRates = uiState.plantRates,
                     centralSync = uiState.centralSync,
                     focusMemoNumberNonce = uiState.focusMemoNumberNonce,
+                    draftRestored = uiState.editorDraftRestored,
+                    onDiscardRestoredDraft = viewModel::discardRestoredEditorDraft,
                     onSnapToLiveNumber = viewModel::snapEditorToLiveNumber,
                     onLoadRemoteVersion = viewModel::loadRemoteVersionIntoEditor,
                     onKeepLocalVersion = viewModel::keepLocalEditorVersion,
@@ -463,8 +526,6 @@ fun CashmemoAppRoot(
                     onShareMemoJpeg = viewModel::shareMemoAsJpeg,
                     onShareMemoPdf = viewModel::shareMemoAsPdf,
                     onDeleteMemo = viewModel::deleteMemo,
-                    onExportCsv = viewModel::exportCsvReport,
-                    onExportJsonBackup = viewModel::exportJsonBackup,
                     modifier = contentModifier
                 )
 
@@ -475,6 +536,14 @@ fun CashmemoAppRoot(
                     plantRates = uiState.plantRates,
                     settings = uiState.settings,
                     rateScan = uiState.rateScan,
+                    ledgerTab = uiState.ledgerTab,
+                    onLedgerTabChange = viewModel::setLedgerTab,
+                    selectedCustomerId = uiState.selectedCustomerId,
+                    onSelectedCustomerIdChange = viewModel::setSelectedCustomerId,
+                    draftStore = draftStore,
+                    rateDraftRestored = uiState.rateDraftRestored,
+                    onDiscardRestoredRateDraft = viewModel::discardRestoredRateDraft,
+                    onUpdatePendingRateReviewDraft = viewModel::updatePendingRateReviewDraft,
                     onSelectScanEngine = viewModel::setScanEngine,
                     onSelectRateNameStyle = viewModel::setRateNameStyle,
                     onScanRateImage = viewModel::scanRateListImage,
@@ -508,6 +577,9 @@ fun CashmemoAppRoot(
                     notesState = notesUiState,
                     customers = uiState.customers,
                     pendingOrders = uiState.allOrders.filter { it.orderStatus == com.vishalnursery.cashmemo.domain.model.OrderStatus.PENDING },
+                    notesTab = uiState.notesTab,
+                    onNotesTabChange = viewModel::setNotesTab,
+                    draftStore = draftStore,
                     onSearchQueryChange = notesViewModel::updateSearchQuery,
                     onTodoFilterChange = notesViewModel::updateTodoFilter,
                     onSaveNote = notesViewModel::saveNote,
@@ -522,15 +594,32 @@ fun CashmemoAppRoot(
                 AppDestination.SETTINGS -> SettingsScreen(
                     settings = uiState.settings,
                     appearance = appearance,
-                    customTypeface = customTypeface,
-                    onSelectScalePreset = { preset ->
-                        scope.launch { appearanceStore.setScalePreset(preset) }
-                    },
+                    activeFontDescriptor = activeFontDescriptor,
+                    catalogEntries = catalogEntries,
+                    downloadedFontIds = downloadedFontIds,
+                    downloadStates = downloadStates,
+                    downloadedStats = downloadedStats,
+                    resolveDownloadedDescriptor = appearanceStore::descriptorForDownloaded,
                     onChangeCustomScale = { scale ->
                         scope.launch { appearanceStore.setCustomScale(scale) }
                     },
-                    onSelectFontOption = { option ->
-                        scope.launch { appearanceStore.selectFontOption(option) }
+                    onSelectBuiltInOrCustomFont = { fontId ->
+                        scope.launch { appearanceStore.selectBuiltInOrCustomFont(fontId) }
+                    },
+                    onSelectOrDownloadCatalogFont = { entry ->
+                        appearanceStore.selectOrDownloadCatalogFont(entry)
+                    },
+                    onRetryFontDownload = { entry ->
+                        appearanceStore.downloadAndApplyFont(entry)
+                    },
+                    onCancelFontDownload = { fontId ->
+                        appearanceStore.cancelFontDownload(fontId)
+                    },
+                    onDeleteDownloadedFont = { fontId ->
+                        scope.launch { appearanceStore.deleteDownloadedFont(fontId) }
+                    },
+                    onDeleteAllDownloadedFonts = {
+                        scope.launch { appearanceStore.deleteAllDownloadedFonts() }
                     },
                     onImportCustomFont = { uri ->
                         scope.launch {
@@ -549,6 +638,8 @@ fun CashmemoAppRoot(
                     onResetAppearance = {
                         scope.launch { appearanceStore.resetToDefault() }
                     },
+                    draftStore = draftStore,
+                    onExportCsvReport = viewModel::exportCsvReport,
                     centralSync = uiState.centralSync,
                     openCentralSyncNonce = uiState.openCentralSyncNonce,
                     onToggleCentralSync = viewModel::setCentralSyncEnabled,

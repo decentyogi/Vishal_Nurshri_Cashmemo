@@ -65,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,17 +100,30 @@ fun AiPasteSheet(
     onSelectTranslationMode: (TranslationMode) -> Unit,
     pastedText: String,
     onPastedTextChanged: (String) -> Unit,
-    chipsCaption: String = "Script & Language output:",
+    chipsCaption: String = "Script & Language Output:",
     chipLabels: List<String>? = null,
     selectedChipIndex: Int = 0,
     onSelectChip: (Int) -> Unit = {},
     readyCheck: ((String) -> Boolean)? = null,
-    submitLabel: String = "Send to Review"
+    submitLabel: String = "Send To Review",
+    draftRestored: Boolean = false,
+    onDiscardDraft: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var isCopied by remember { mutableStateOf(false) }
-    var showPromptPreview by remember { mutableStateOf(false) }
+    var showPromptPreview by rememberSaveable { mutableStateOf(false) }
+    val baselineText = rememberSaveable { pastedText }
+    var showDiscardConfirm by rememberSaveable { mutableStateOf(false) }
+
+    val hasDirtyInput = pastedText.isNotBlank() && (pastedText != baselineText || draftRestored)
+    val attemptDismiss = {
+        if (hasDirtyInput) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
 
     LaunchedEffect(isCopied) {
         if (isCopied) {
@@ -125,8 +139,17 @@ fun AiPasteSheet(
         !statusText.isNullOrBlank() && !statusText.contains("No items", ignoreCase = true)
     }
 
+    DiscardChangesConfirmDialog(
+        visible = showDiscardConfirm,
+        onKeepEditing = { showDiscardConfirm = false },
+        onDiscard = {
+            showDiscardConfirm = false
+            onDismiss()
+        }
+    )
+
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = attemptDismiss,
         sheetState = sheetState,
         containerColor = NurseryColors.CreamBackground,
         dragHandle = {
@@ -147,6 +170,11 @@ fun AiPasteSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            DraftRestoredChip(
+                visible = draftRestored,
+                onDiscard = onDiscardDraft
+            )
+
             // Title Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -161,13 +189,16 @@ fun AiPasteSheet(
                     modifier = Modifier.weight(1f),
                     maxLines = 2
                 )
-                TextButton(onClick = onDismiss) {
+                TextButton(
+                    onClick = attemptDismiss,
+                    modifier = Modifier.heightIn(min = 36.dp)
+                ) {
                     Text("Close", color = NurseryColors.Maroon)
                 }
             }
 
             // Step 1: Copy Prompt
-            StepContainer(stepNumber = 1, title = "Copy prompt") {
+            StepContainer(stepNumber = 1, title = "Copy Prompt") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = chipsCaption,
@@ -272,7 +303,7 @@ fun AiPasteSheet(
             }
 
             // Step 2: Open in AI app
-            StepContainer(stepNumber = 2, title = "Open your AI app") {
+            StepContainer(stepNumber = 2, title = "Open Your AI App") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -333,7 +364,7 @@ fun AiPasteSheet(
                             ) {
                                 Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (!imageUri.isNullOrBlank()) "Open in AI app" else "No image yet")
+                                Text(if (!imageUri.isNullOrBlank()) "Open In AI App" else "No Image Yet")
                             }
 
                             Text(
@@ -348,7 +379,7 @@ fun AiPasteSheet(
             }
 
             // Step 3: Paste the AI's reply
-            StepContainer(stepNumber = 3, title = "Paste the AI's reply") {
+            StepContainer(stepNumber = 3, title = "Paste The AI's Reply") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -524,13 +555,13 @@ private fun shareImageAndPromptToAi(context: Context, imageUriString: String?, p
             clipData = ClipData.newRawUri("Cashmemo Prompt", fileUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Open in AI app"))
+        context.startActivity(Intent.createChooser(intent, "Open In AI App"))
     }.onFailure {
         // Fallback: send text only
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, prompt)
         }
-        context.startActivity(Intent.createChooser(intent, "Open in AI app"))
+        context.startActivity(Intent.createChooser(intent, "Open In AI App"))
     }
 }

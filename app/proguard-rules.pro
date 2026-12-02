@@ -8,6 +8,10 @@
 -keep class com.vishalnursery.cashmemo.domain.model.** { *; }
 -keep class com.vishalnursery.cashmemo.domain.sync.** { *; }
 -keep class com.vishalnursery.cashmemo.data.sync.** { *; }
+-keep class com.vishalnursery.cashmemo.data.local.*Draft* { *; }
+-keep class com.vishalnursery.cashmemo.data.local.DraftStore { *; }
+-keep class com.vishalnursery.cashmemo.domain.util.ParsedRateRow { *; }
+-keep class com.vishalnursery.cashmemo.ui.viewmodel.RateLink { *; }
 -dontwarn io.grpc.**
 -keep class io.grpc.** { *; }
 -dontwarn com.google.errorprone.annotations.**

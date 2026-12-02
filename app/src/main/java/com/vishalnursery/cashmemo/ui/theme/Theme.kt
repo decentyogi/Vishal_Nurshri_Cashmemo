@@ -1,6 +1,5 @@
 package com.vishalnursery.cashmemo.ui.theme
 
-import android.graphics.Typeface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -118,7 +117,7 @@ private val DarkColorScheme = darkColorScheme(
 fun CashmemoTheme(
     darkTheme: Boolean = false,
     appearance: AppearanceSettings = AppearanceSettings(),
-    customTypeface: Typeface? = null,
+    activeFontDescriptor: FontDescriptor? = null,
     content: @Composable () -> Unit
 ) {
     val currentDensity = LocalDensity.current
@@ -131,8 +130,8 @@ fun CashmemoTheme(
             currentDensity
         }
     }
-    val activeFontFamily = remember(appearance.fontOption, customTypeface) {
-        FontRegistry.resolveFontFamily(appearance.fontOption, customTypeface)
+    val activeFontFamily = remember(appearance.fontId, activeFontDescriptor) {
+        FontRegistry.resolveFontFamily(appearance.fontId, activeFontDescriptor)
     }
     val typography = remember(activeFontFamily) {
         buildCashmemoTypography(activeFontFamily)

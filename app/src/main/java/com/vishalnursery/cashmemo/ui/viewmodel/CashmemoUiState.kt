@@ -161,6 +161,12 @@ data class CashmemoUiState(
     val orderStats: OrderStats = OrderStats(),
     val orderFilter: OrderFilter = OrderFilter.ALL,
     val historyTab: Int = 0,
+    val ledgerTab: Int = 0,
+    val notesTab: Int = 0,
+    val selectedCustomerId: String? = null,
+    val editorDraftRestored: Boolean = false,
+    val scannerDraftRestored: Boolean = false,
+    val rateDraftRestored: Boolean = false,
     val searchQuery: String = "",
     val selectedHistoryDate: String = "",
     val historyFilter: MemoFilter = MemoFilter.ALL,
@@ -233,7 +239,8 @@ data class CentralSyncUiState(
     val liveNextCashNumber: Long = 1001L,
     val liveNextOrderNumber: Long = 101L,
     val conflicts: List<ConflictBillInfo> = emptyList(),
-    val billBadges: Map<String, BillSyncMetaUi> = emptyMap()
+    val billBadges: Map<String, BillSyncMetaUi> = emptyMap(),
+    val remotePulseAtMs: Long = 0L
 )
 
 sealed interface UiEvent {
@@ -242,4 +249,5 @@ sealed interface UiEvent {
     data class ShareMemoImages(val memo: CashMemo, val settings: BusinessSettings) : UiEvent
     data class ShareMemoPdf(val memo: CashMemo, val settings: BusinessSettings) : UiEvent
     data class ShareFile(val fileName: String, val mimeType: String, val content: String) : UiEvent
+    data class RequestApkInstall(val apkFile: java.io.File) : UiEvent
 }

@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -42,7 +41,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
@@ -77,6 +75,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +84,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vishalnursery.cashmemo.domain.model.BusinessSettings
@@ -101,18 +101,28 @@ import com.vishalnursery.cashmemo.domain.sync.NumberSeries
 import com.vishalnursery.cashmemo.domain.sync.NumberState
 import com.vishalnursery.cashmemo.domain.util.DateUtils
 import com.vishalnursery.cashmemo.domain.util.IndianCurrencyFormatter
+import com.vishalnursery.cashmemo.ui.components.CollapsibleHeaderPanel
 import com.vishalnursery.cashmemo.ui.components.CompactTabHeader
 import com.vishalnursery.cashmemo.ui.components.DuplicateNumberBottomSheet
 import com.vishalnursery.cashmemo.ui.components.HistorySyncBadge
 import com.vishalnursery.cashmemo.ui.components.KpiSummaryPill
+import com.vishalnursery.cashmemo.ui.components.OverscrollLazyColumn
+import com.vishalnursery.cashmemo.ui.components.PanelToggleButton
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeKpiRow
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
 import com.vishalnursery.cashmemo.ui.components.StatPillItem
+import com.vishalnursery.cashmemo.ui.theme.CashmemoTheme
 import com.vishalnursery.cashmemo.ui.theme.CompactTokens
 import com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
 import com.vishalnursery.cashmemo.ui.viewmodel.CentralSyncUiState
 import kotlinx.coroutines.launch
+
+internal fun isHistoryFilterActive(
+    page: Int,
+    memoFilter: MemoFilter,
+    orderFilter: OrderFilter
+): Boolean = if (page == 0) memoFilter != MemoFilter.ALL else orderFilter != OrderFilter.ALL
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -143,13 +153,13 @@ fun HistoryDashboardScreen(
     onShareMemoJpeg: (CashMemo) -> Unit,
     onShareMemoPdf: (CashMemo) -> Unit,
     onDeleteMemo: (String) -> Unit,
-    onExportCsv: () -> Unit,
-    onExportJsonBackup: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialFiltersExpanded: Boolean = false
 ) {
     var pendingDeleteMemo by remember { mutableStateOf<CashMemo?>(null) }
     var activeDuplicateConflict by remember { mutableStateOf<ConflictBillInfo?>(null) }
-    var showDatePicker by remember { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    var filtersPanelExpanded by rememberSaveable { mutableStateOf(initialFiltersExpanded) }
     var expandedDates by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     val coroutineScope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = historyTab.coerceIn(0, 1)) { 2 }
@@ -337,76 +347,95 @@ fun HistoryDashboardScreen(
                     }
                 }
 
-                // Compact Search Bar (40dp minHeight at 100%, grows safely at large scale)
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = NurseryColors.CreamBackground,
-                    border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
+                // Compact Search Bar + Collapsible KPI/Filter Toggle
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                        .heightIn(min = 40.dp)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = NurseryColors.CreamBackground,
+                        border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .weight(1f)
+                            .heightIn(min = CompactTokens.SearchMinHeight)
                     ) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            tint = NurseryColors.MutedInk,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    text = if (pagerState.currentPage == 0) "Search bills, customer, item..." else "Search orders, customer, item...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = NurseryColors.MutedInk,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = onSearchQueryChange,
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodySmall.copy(color = NurseryColors.InkDark),
-                                cursorBrush = SolidColor(NurseryColors.Maroon),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        if (searchQuery.isNotBlank()) {
-                            IconButton(
-                                onClick = { onSearchQueryChange("") },
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Clear Search",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = NurseryColors.MutedInk
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { showDatePicker = true },
-                            modifier = Modifier.size(32.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                Icons.Default.CalendarMonth,
-                                contentDescription = "Filter by Calendar Date",
-                                modifier = Modifier.size(18.dp),
-                                tint = if (selectedDate.isNotBlank()) NurseryColors.Maroon else NurseryColors.MutedInk
+                                Icons.Default.Search,
+                                contentDescription = null,
+                                tint = NurseryColors.MutedInk,
+                                modifier = Modifier.size(18.dp)
                             )
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = if (pagerState.currentPage == 0) "Search bills, customer, item..." else "Search orders, customer, item...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = NurseryColors.MutedInk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = onSearchQueryChange,
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(color = NurseryColors.InkDark),
+                                    cursorBrush = SolidColor(NurseryColors.Maroon),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (searchQuery.isNotBlank()) {
+                                IconButton(
+                                    onClick = { onSearchQueryChange("") },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Clear Search",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = NurseryColors.MutedInk
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { showDatePicker = true },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.CalendarMonth,
+                                    contentDescription = "Filter By Calendar Date",
+                                    modifier = Modifier.size(18.dp),
+                                    tint = if (selectedDate.isNotBlank()) NurseryColors.Maroon else NurseryColors.MutedInk
+                                )
+                            }
                         }
                     }
+
+                    PanelToggleButton(
+                        expanded = filtersPanelExpanded,
+                        onClick = { filtersPanelExpanded = !filtersPanelExpanded },
+                        hasActiveFilter = isHistoryFilterActive(
+                            page = pagerState.currentPage,
+                            memoFilter = activeFilter,
+                            orderFilter = activeOrderFilter
+                        ),
+                        expandContentDescription = "Show Filters",
+                        collapseContentDescription = "Hide Filters"
+                    )
                 }
                 HorizontalDivider(color = NurseryColors.OutlineSoft)
             }
@@ -433,146 +462,117 @@ fun HistoryDashboardScreen(
                         .toList()
                 }
 
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item(key = "sales_kpis") {
-                        ScaleSafeKpiRow(
-                            items = listOf(
-                                StatPillItem(
-                                    label = "Total Sales",
-                                    value = IndianCurrencyFormatter.formatInr(stats.totalSales, settings.currencySymbol, false),
-                                    accentColor = NurseryColors.Maroon,
-                                    backgroundColor = NurseryColors.MaroonLight
-                                ),
-                                StatPillItem(
-                                    label = "Collected",
-                                    value = IndianCurrencyFormatter.formatInr(stats.totalCollected, settings.currencySymbol, false),
-                                    accentColor = NurseryColors.BotanicalGreen,
-                                    backgroundColor = NurseryColors.BotanicalGreenLight
-                                ),
-                                StatPillItem(
-                                    label = "Carry Forward",
-                                    value = IndianCurrencyFormatter.formatInr(stats.totalPendingDues, settings.currencySymbol, false),
-                                    accentColor = NurseryColors.DueRed,
-                                    backgroundColor = NurseryColors.DueRedContainer
-                                )
-                            )
-                        )
-                    }
+                Column(modifier = Modifier.fillMaxSize()) {
+                    CollapsibleHeaderPanel(visible = filtersPanelExpanded) {
+                        Surface(
+                            color = NurseryColors.PaperSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ScaleSafeKpiRow(
+                                        items = listOf(
+                                            StatPillItem(
+                                                label = "Total Sales",
+                                                value = IndianCurrencyFormatter.formatInr(stats.totalSales, settings.currencySymbol, false),
+                                                accentColor = NurseryColors.Maroon,
+                                                backgroundColor = NurseryColors.MaroonLight
+                                            ),
+                                            StatPillItem(
+                                                label = "Collected",
+                                                value = IndianCurrencyFormatter.formatInr(stats.totalCollected, settings.currencySymbol, false),
+                                                accentColor = NurseryColors.BotanicalGreen,
+                                                backgroundColor = NurseryColors.BotanicalGreenLight
+                                            ),
+                                            StatPillItem(
+                                                label = "Carry Forward",
+                                                value = IndianCurrencyFormatter.formatInr(stats.totalPendingDues, settings.currencySymbol, false),
+                                                accentColor = NurseryColors.DueRed,
+                                                backgroundColor = NurseryColors.DueRedContainer
+                                            )
+                                        )
+                                    )
 
-                    if (selectedDate.isNotBlank()) {
-                        item(key = "sales_date_chip") {
-                            SelectedDateChipRow(
-                                selectedDate = selectedDate,
-                                onClear = { onSelectedDateChange("") },
-                                onChange = { showDatePicker = true }
-                            )
+                                    val salesChips: @Composable () -> Unit = {
+                                        MemoFilter.entries.forEach { filter ->
+                                            FilterChip(
+                                                selected = activeFilter == filter,
+                                                onClick = { onFilterChange(filter) },
+                                                modifier = Modifier.heightIn(min = 32.dp),
+                                                label = {
+                                                    Text(
+                                                        text = filter.label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = if (isLargeScale) 2 else 1,
+                                                        softWrap = isLargeScale
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                    if (isLargeScale) {
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            salesChips()
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            salesChips()
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(color = NurseryColors.OutlineSoft)
+                            }
                         }
                     }
 
-                    item(key = "sales_filters") {
-                        val salesChips: @Composable () -> Unit = {
-                            MemoFilter.entries.forEach { filter ->
-                                FilterChip(
-                                    selected = activeFilter == filter,
-                                    onClick = { onFilterChange(filter) },
-                                    modifier = Modifier.heightIn(min = 32.dp),
-                                    label = {
-                                        Text(
-                                            text = filter.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = if (isLargeScale) 2 else 1,
-                                            softWrap = isLargeScale
-                                        )
-                                    }
+                    OverscrollLazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (selectedDate.isNotBlank()) {
+                            item(key = "sales_date_chip") {
+                                SelectedDateChipRow(
+                                    selectedDate = selectedDate,
+                                    onClear = { onSelectedDateChange("") },
+                                    onChange = { showDatePicker = true }
                                 )
                             }
                         }
-                        if (isLargeScale) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                salesChips()
+
+                        if (memos.isEmpty()) {
+                            item(key = "sales_empty") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillParentMaxSize()
+                                        .padding(vertical = 48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "No saved cash memos match your filter.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                salesChips()
-                            }
-                        }
-                    }
-
-                    item(key = "sales_exports") {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = onExportCsv,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier
-                                    .weight(1f, fill = true)
-                                    .defaultMinSize(minWidth = 118.dp)
-                                    .heightIn(min = 36.dp)
-                            ) {
-                                Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "Export CSV",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = if (isLargeScale) 2 else 1,
-                                    softWrap = isLargeScale,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = onExportJsonBackup,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier
-                                    .weight(1f, fill = true)
-                                    .defaultMinSize(minWidth = 118.dp)
-                                    .heightIn(min = 36.dp)
-                            ) {
-                                Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "Backup JSON",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = if (isLargeScale) 2 else 1,
-                                    softWrap = isLargeScale,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    if (memos.isEmpty()) {
-                        item(key = "sales_empty") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 48.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "No saved cash memos match your filter.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    } else {
                         items(groupedEntries, key = { it.key }) { (dateKey, dayMemos) ->
                             val defaultExpanded = selectedDate.isNotBlank() || searchQuery.isNotBlank()
                             val isExpanded = expandedDates[dateKey] ?: defaultExpanded
@@ -606,7 +606,7 @@ fun HistoryDashboardScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Text(
-                                                    text = "Sales on $dateKey",
+                                                    text = "Sales On $dateKey",
                                                     style = MaterialTheme.typography.titleSmall,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     color = NurseryColors.Maroon
@@ -673,102 +673,119 @@ fun HistoryDashboardScreen(
                         }
                     }
                 }
+                }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item(key = "orders_kpis") {
-                        ScaleSafeKpiRow(
-                            items = listOf(
-                                StatPillItem(
-                                    label = "Pending Orders",
-                                    value = orderStats.pendingCount.toString(),
-                                    accentColor = NurseryColors.Maroon,
-                                    backgroundColor = NurseryColors.MaroonLight
-                                ),
-                                StatPillItem(
-                                    label = "Advance",
-                                    value = IndianCurrencyFormatter.formatInr(orderStats.advanceCollected, settings.currencySymbol, false),
-                                    accentColor = NurseryColors.BotanicalGreen,
-                                    backgroundColor = NurseryColors.BotanicalGreenLight
-                                ),
-                                StatPillItem(
-                                    label = "Balance Due",
-                                    value = IndianCurrencyFormatter.formatInr(orderStats.pendingBalance, settings.currencySymbol, false),
-                                    accentColor = NurseryColors.DueRed,
-                                    backgroundColor = NurseryColors.DueRedContainer
-                                )
-                            )
-                        )
-                    }
+                Column(modifier = Modifier.fillMaxSize()) {
+                    CollapsibleHeaderPanel(visible = filtersPanelExpanded) {
+                        Surface(
+                            color = NurseryColors.PaperSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ScaleSafeKpiRow(
+                                        items = listOf(
+                                            StatPillItem(
+                                                label = "Pending Orders",
+                                                value = orderStats.pendingCount.toString(),
+                                                accentColor = NurseryColors.Maroon,
+                                                backgroundColor = NurseryColors.MaroonLight
+                                            ),
+                                            StatPillItem(
+                                                label = "Advance",
+                                                value = IndianCurrencyFormatter.formatInr(orderStats.advanceCollected, settings.currencySymbol, false),
+                                                accentColor = NurseryColors.BotanicalGreen,
+                                                backgroundColor = NurseryColors.BotanicalGreenLight
+                                            ),
+                                            StatPillItem(
+                                                label = "Balance Due",
+                                                value = IndianCurrencyFormatter.formatInr(orderStats.pendingBalance, settings.currencySymbol, false),
+                                                accentColor = NurseryColors.DueRed,
+                                                backgroundColor = NurseryColors.DueRedContainer
+                                            )
+                                        )
+                                    )
 
-                    if (selectedDate.isNotBlank()) {
-                        item(key = "orders_date_chip") {
-                            SelectedDateChipRow(
-                                selectedDate = selectedDate,
-                                onClear = { onSelectedDateChange("") },
-                                onChange = { showDatePicker = true }
-                            )
+                                    val orderChips: @Composable () -> Unit = {
+                                        OrderFilter.entries.forEach { filter ->
+                                            FilterChip(
+                                                selected = activeOrderFilter == filter,
+                                                onClick = { onOrderFilterChange(filter) },
+                                                modifier = Modifier.heightIn(min = 32.dp),
+                                                label = {
+                                                    Text(
+                                                        text = filter.label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = if (isLargeScale) 2 else 1,
+                                                        softWrap = isLargeScale
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                    if (isLargeScale) {
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            orderChips()
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            orderChips()
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(color = NurseryColors.OutlineSoft)
+                            }
                         }
                     }
 
-                    item(key = "orders_filters") {
-                        val orderChips: @Composable () -> Unit = {
-                            OrderFilter.entries.forEach { filter ->
-                                FilterChip(
-                                    selected = activeOrderFilter == filter,
-                                    onClick = { onOrderFilterChange(filter) },
-                                    modifier = Modifier.heightIn(min = 32.dp),
-                                    label = {
-                                        Text(
-                                            text = filter.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = if (isLargeScale) 2 else 1,
-                                            softWrap = isLargeScale
-                                        )
-                                    }
+                    OverscrollLazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (selectedDate.isNotBlank()) {
+                            item(key = "orders_date_chip") {
+                                SelectedDateChipRow(
+                                    selectedDate = selectedDate,
+                                    onClear = { onSelectedDateChange("") },
+                                    onChange = { showDatePicker = true }
                                 )
                             }
                         }
-                        if (isLargeScale) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                orderChips()
+
+                        if (orders.isEmpty()) {
+                            item(key = "orders_empty") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillParentMaxSize()
+                                        .padding(vertical = 48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "No saved order memos match your filter.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                orderChips()
-                            }
-                        }
-                    }
-
-                    if (orders.isEmpty()) {
-                        item(key = "orders_empty") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 48.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "No saved order memos match your filter.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    } else {
                         items(orders, key = { it.id }) { order ->
                             OrderHistoryCard(
                                 order = order,
@@ -920,7 +937,7 @@ private fun MemoHistoryCard(
             ScaleSafeSplitRow(
                 leading = {
                     val partyLine = buildString {
-                        append(memo.customerName.ifBlank { "Walk-in / Cash Sale" })
+                        append(memo.customerName.ifBlank { "Walk-In / Cash Sale" })
                         if (memo.customerMobile.isNotBlank()) append(" • ${memo.customerMobile}")
                     }
                     Text(
@@ -1113,7 +1130,7 @@ private fun OrderHistoryCard(
             ScaleSafeSplitRow(
                 leading = {
                     val partyLine = buildString {
-                        append(order.customerName.ifBlank { "Walk-in Customer" })
+                        append(order.customerName.ifBlank { "Walk-In Customer" })
                         if (order.customerMobile.isNotBlank()) append(" • ${order.customerMobile}")
                     }
                     Text(

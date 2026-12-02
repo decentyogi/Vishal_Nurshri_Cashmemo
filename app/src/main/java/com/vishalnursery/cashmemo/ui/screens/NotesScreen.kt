@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -71,10 +70,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +90,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.vishalnursery.cashmemo.data.local.DraftStore
+import com.vishalnursery.cashmemo.data.local.NoteFormDraft
+import com.vishalnursery.cashmemo.data.local.TodoFormDraft
 import com.vishalnursery.cashmemo.domain.model.CashMemo
 import com.vishalnursery.cashmemo.domain.model.CustomerProfile
 import com.vishalnursery.cashmemo.domain.model.GeneralNote
@@ -101,6 +105,9 @@ import com.vishalnursery.cashmemo.ui.components.CompactChip
 import com.vishalnursery.cashmemo.ui.components.CompactSearchBar
 import com.vishalnursery.cashmemo.ui.components.CompactStickyHeaderContainer
 import com.vishalnursery.cashmemo.ui.components.CompactTabHeader
+import com.vishalnursery.cashmemo.ui.components.DiscardChangesConfirmDialog
+import com.vishalnursery.cashmemo.ui.components.DraftRestoredChip
+import com.vishalnursery.cashmemo.ui.components.OverscrollLazyColumn
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
 import com.vishalnursery.cashmemo.ui.components.SectionLabel
 import com.vishalnursery.cashmemo.ui.theme.CompactTokens
@@ -115,6 +122,9 @@ fun NotesScreen(
     notesState: NotesUiState,
     customers: List<CustomerProfile>,
     pendingOrders: List<CashMemo>,
+    notesTab: Int = 0,
+    onNotesTabChange: (Int) -> Unit = {},
+    draftStore: DraftStore? = null,
     onSearchQueryChange: (String) -> Unit,
     onTodoFilterChange: (TodoFilter) -> Unit,
     onSaveNote: (GeneralNote) -> Unit,
@@ -125,47 +135,100 @@ fun NotesScreen(
     onDeleteTodo: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pagerState = rememberPagerState(initialPage = 0) { 2 }
+    val pagerState = rememberPagerState(initialPage = notesTab.coerceIn(0, 1)) { 2 }
     val coroutineScope = rememberCoroutineScope()
 
-    var editingNote by remember { mutableStateOf<GeneralNote?>(null) }
-    var isNoteEditorOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(notesTab) {
+        val target = notesTab.coerceIn(0, 1)
+        if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(target)
+        }
+    }
+    LaunchedEffect(pagerState.settledPage) {
+        if (pagerState.settledPage != notesTab) {
+            onNotesTabChange(pagerState.settledPage)
+        }
+    }
 
-    var editingTodo by remember { mutableStateOf<TodoTask?>(null) }
-    var isTodoEditorOpen by remember { mutableStateOf(false) }
+    val initialNoteDraft = remember(draftStore) { draftStore?.readNoteForm() }
+    val initialTodoDraft = remember(draftStore) { draftStore?.readTodoForm() }
+
+    var editingNoteId by rememberSaveable { mutableStateOf(initialNoteDraft?.editingNoteId) }
+    var isNoteEditorOpen by rememberSaveable { mutableStateOf(initialNoteDraft != null) }
+    var noteDraftRestored by rememberSaveable { mutableStateOf(initialNoteDraft != null) }
+
+    var editingTodoId by rememberSaveable { mutableStateOf(initialTodoDraft?.editingTodoId) }
+    var isTodoEditorOpen by rememberSaveable { mutableStateOf(initialTodoDraft != null) }
+    var todoDraftRestored by rememberSaveable { mutableStateOf(initialTodoDraft != null) }
 
     var pendingDeleteNote by remember { mutableStateOf<GeneralNote?>(null) }
     var pendingDeleteTodo by remember { mutableStateOf<TodoTask?>(null) }
 
     if (isNoteEditorOpen) {
+        val noteTarget = editingNoteId?.let { id -> notesState.notes.firstOrNull { it.id == id } }
         NoteEditorDialog(
-            initial = editingNote,
+            initial = noteTarget,
             customers = customers,
+            restoredDraft = if (noteDraftRestored) initialNoteDraft else null,
+            onDraftChange = { t, b, cid, cname, pinned ->
+                draftStore?.scheduleSaveNoteForm(
+                    NoteFormDraft(
+                        editingNoteId = editingNoteId,
+                        title = t,
+                        body = b,
+                        customerId = cid,
+                        customerName = cname,
+                        isPinned = pinned
+                    )
+                )
+            },
             onDismiss = {
+                draftStore?.clearNoteForm()
+                noteDraftRestored = false
                 isNoteEditorOpen = false
-                editingNote = null
+                editingNoteId = null
             },
             onSave = { saved ->
                 onSaveNote(saved)
+                draftStore?.clearNoteForm()
+                noteDraftRestored = false
                 isNoteEditorOpen = false
-                editingNote = null
+                editingNoteId = null
             }
         )
     }
 
     if (isTodoEditorOpen) {
+        val todoTarget = editingTodoId?.let { id -> notesState.todos.firstOrNull { it.id == id } }
         TodoEditorDialog(
-            initial = editingTodo,
+            initial = todoTarget,
             customers = customers,
             pendingOrders = pendingOrders,
+            restoredDraft = if (todoDraftRestored) initialTodoDraft else null,
+            onDraftChange = { t, dd, pr, cid, cname ->
+                draftStore?.scheduleSaveTodoForm(
+                    TodoFormDraft(
+                        editingTodoId = editingTodoId,
+                        title = t,
+                        dueDate = dd,
+                        priorityName = pr.name,
+                        customerId = cid,
+                        customerName = cname
+                    )
+                )
+            },
             onDismiss = {
+                draftStore?.clearTodoForm()
+                todoDraftRestored = false
                 isTodoEditorOpen = false
-                editingTodo = null
+                editingTodoId = null
             },
             onSave = { saved ->
                 onSaveTodo(saved)
+                draftStore?.clearTodoForm()
+                todoDraftRestored = false
                 isTodoEditorOpen = false
-                editingTodo = null
+                editingTodoId = null
             }
         )
     }
@@ -243,28 +306,31 @@ fun NotesScreen(
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 if (page == 0) {
-                    if (notesState.notes.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "No general notes yet. Tap + to create one.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = NurseryColors.MutedInk
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 80.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                    OverscrollLazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 80.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (notesState.notes.isEmpty()) {
+                            item(key = "notes_empty") {
+                                Box(
+                                    modifier = Modifier.fillParentMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "No general notes yet. Tap + to create one.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = NurseryColors.MutedInk
+                                    )
+                                }
+                            }
+                        } else {
                             items(notesState.notes, key = { it.id }) { note ->
                                 NoteCard(
                                     note = note,
                                     onClick = {
-                                        editingNote = note
+                                        editingNoteId = note.id
+                                        noteDraftRestored = false
                                         isNoteEditorOpen = true
                                     },
                                     onTogglePin = { onTogglePinNote(note) },
@@ -300,7 +366,7 @@ fun NotesScreen(
                         notesState.todos.filter { it.isDone }
                     }
 
-                    LazyColumn(
+                    OverscrollLazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 80.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -346,8 +412,8 @@ fun NotesScreen(
                             item(key = "todo_empty") {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 48.dp),
+                                        .fillParentMaxWidth()
+                                        .padding(vertical = 72.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -375,7 +441,8 @@ fun NotesScreen(
                                         isOverdue = !task.isDone && DateUtils.isOverdue(task.dueDate, todayDay),
                                         onToggleDone = { onToggleTodoDone(task) },
                                         onClick = {
-                                            editingTodo = task
+                                            editingTodoId = task.id
+                                            todoDraftRestored = false
                                             isTodoEditorOpen = true
                                         },
                                         onDelete = { pendingDeleteTodo = task }
@@ -397,10 +464,12 @@ fun NotesScreen(
             FloatingActionButton(
                 onClick = {
                     if (pagerState.currentPage == 0) {
-                        editingNote = null
+                        editingNoteId = null
+                        noteDraftRestored = false
                         isNoteEditorOpen = true
                     } else {
-                        editingTodo = null
+                        editingTodoId = null
+                        todoDraftRestored = false
                         isTodoEditorOpen = true
                     }
                 },
@@ -608,6 +677,8 @@ private fun TodoCard(
 private fun NoteEditorDialog(
     initial: GeneralNote?,
     customers: List<CustomerProfile>,
+    restoredDraft: NoteFormDraft? = null,
+    onDraftChange: (String, String, String, String, Boolean) -> Unit = { _, _, _, _, _ -> },
     onDismiss: () -> Unit,
     onSave: (GeneralNote) -> Unit
 ) {
@@ -617,39 +688,45 @@ private fun NoteEditorDialog(
     val origCustomerName = initial?.customerName ?: ""
     val origPinned = initial?.isPinned ?: false
 
-    var title by remember(initial) { mutableStateOf(origTitle) }
-    var body by remember(initial) { mutableStateOf(origBody) }
-    var customerId by remember(initial) { mutableStateOf(origCustomerId) }
-    var customerName by remember(initial) { mutableStateOf(origCustomerName) }
-    var isPinned by remember(initial) { mutableStateOf(origPinned) }
+    var title by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.title ?: origTitle)
+    }
+    var body by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.body ?: origBody)
+    }
+    var customerId by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.customerId ?: origCustomerId)
+    }
+    var customerName by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.customerName ?: origCustomerName)
+    }
+    var isPinned by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.isPinned ?: origPinned)
+    }
     var showCustomerSuggestions by remember { mutableStateOf(false) }
-    var showDiscardDialog by remember { mutableStateOf(false) }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
 
     val isDirty = title != origTitle || body != origBody || customerName != origCustomerName || isPinned != origPinned
     val canSave = title.isNotBlank() || body.isNotBlank()
 
-    fun requestClose() {
-        if (isDirty) showDiscardDialog = true else onDismiss()
+    LaunchedEffect(title, body, customerId, customerName, isPinned) {
+        if (isDirty) {
+            onDraftChange(title, body, customerId, customerName, isPinned)
+        }
     }
 
-    if (showDiscardDialog) {
-        AlertDialog(
-            onDismissRequest = { showDiscardDialog = false },
-            title = { Text("Discard changes?") },
-            text = { Text("You have unsaved edits in this note.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showDiscardDialog = false
-                    onDismiss()
-                }) {
-                    Text("Discard", color = NurseryColors.DueRed)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDiscardDialog = false }) { Text("Keep Editing") }
-            }
-        )
+    fun requestClose() {
+        if (isDirty || restoredDraft != null) showDiscardDialog = true else onDismiss()
     }
+
+    DiscardChangesConfirmDialog(
+        visible = showDiscardDialog,
+        onKeepEditing = { showDiscardDialog = false },
+        onDiscard = {
+            showDiscardDialog = false
+            onDismiss()
+        }
+    )
 
     val customerMatches = remember(customerName, customers) {
         val q = customerName.trim().lowercase()
@@ -710,7 +787,7 @@ private fun NoteEditorDialog(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier.heightIn(min = 34.dp)
                                 ) {
-                                    Text("+ Date line", style = MaterialTheme.typography.labelSmall)
+                                    Text("+ Date Line", style = MaterialTheme.typography.labelSmall)
                                 }
                                 IconButton(
                                     onClick = { isPinned = !isPinned },
@@ -756,6 +833,11 @@ private fun NoteEditorDialog(
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    DraftRestoredChip(
+                        visible = restoredDraft != null,
+                        onDiscard = onDismiss
+                    )
+
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
@@ -773,7 +855,7 @@ private fun NoteEditorDialog(
                             customerId = ""
                             showCustomerSuggestions = true
                         },
-                        label = { Text("Customer (optional)") },
+                        label = { Text("Customer (Optional)") },
                         singleLine = true,
                         trailingIcon = {
                             if (customerName.isNotBlank()) {
@@ -824,7 +906,7 @@ private fun NoteEditorDialog(
                     OutlinedTextField(
                         value = body,
                         onValueChange = { body = it },
-                        label = { Text("Note details") },
+                        label = { Text("Note Details") },
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -843,16 +925,60 @@ private fun TodoEditorDialog(
     initial: TodoTask?,
     customers: List<CustomerProfile>,
     pendingOrders: List<CashMemo>,
+    restoredDraft: TodoFormDraft? = null,
+    onDraftChange: (String, String, TodoPriority, String, String) -> Unit = { _, _, _, _, _ -> },
     onDismiss: () -> Unit,
     onSave: (TodoTask) -> Unit
 ) {
-    var title by remember(initial) { mutableStateOf(initial?.title ?: "") }
-    var dueDate by remember(initial) { mutableStateOf(initial?.dueDate ?: "") }
-    var priority by remember(initial) { mutableStateOf(initial?.priority ?: TodoPriority.MEDIUM) }
-    var customerId by remember(initial) { mutableStateOf(initial?.customerId ?: "") }
-    var customerName by remember(initial) { mutableStateOf(initial?.customerName ?: "") }
-    var showCustomerSuggestions by remember(initial) { mutableStateOf(false) }
-    var showDatePicker by remember { mutableStateOf(false) }
+    val origTitle = initial?.title ?: ""
+    val origDueDate = initial?.dueDate ?: ""
+    val origPriority = initial?.priority ?: TodoPriority.MEDIUM
+    val origCustomerId = initial?.customerId ?: ""
+    val origCustomerName = initial?.customerName ?: ""
+
+    var title by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.title ?: origTitle)
+    }
+    var dueDate by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.dueDate ?: origDueDate)
+    }
+    var priorityName by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.priorityName ?: origPriority.name)
+    }
+    var priority = TodoPriority.entries.firstOrNull { it.name == priorityName } ?: TodoPriority.MEDIUM
+    var customerId by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.customerId ?: origCustomerId)
+    }
+    var customerName by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.customerName ?: origCustomerName)
+    }
+    var showCustomerSuggestions by remember { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    var showDiscardConfirm by rememberSaveable { mutableStateOf(false) }
+
+    val isDirty = title != origTitle ||
+        dueDate != origDueDate ||
+        priority != origPriority ||
+        customerName != origCustomerName
+
+    LaunchedEffect(title, dueDate, priorityName, customerId, customerName) {
+        if (isDirty) {
+            onDraftChange(title, dueDate, priority, customerId, customerName)
+        }
+    }
+
+    fun requestDismiss() {
+        if (isDirty || restoredDraft != null) showDiscardConfirm = true else onDismiss()
+    }
+
+    DiscardChangesConfirmDialog(
+        visible = showDiscardConfirm,
+        onKeepEditing = { showDiscardConfirm = false },
+        onDiscard = {
+            showDiscardConfirm = false
+            onDismiss()
+        }
+    )
 
     if (showDatePicker) {
         val datePickerState = rememberDatePickerState(
@@ -887,7 +1013,7 @@ private fun TodoEditorDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { requestDismiss() },
         title = { Text(if (initial == null) "New Task" else "Edit Task", fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -897,10 +1023,15 @@ private fun TodoEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                DraftRestoredChip(
+                    visible = restoredDraft != null,
+                    onDiscard = onDismiss
+                )
+
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Task description *") },
+                    label = { Text("Task Description *") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     shape = RoundedCornerShape(12.dp),
@@ -917,7 +1048,7 @@ private fun TodoEditorDialog(
                         CompactChip(
                             label = p.label,
                             selected = priority == p,
-                            onClick = { priority = p },
+                            onClick = { priorityName = p.name },
                             modifier = Modifier
                                 .weight(1f, fill = true)
                                 .defaultMinSize(minWidth = 84.dp)
@@ -941,7 +1072,7 @@ private fun TodoEditorDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Due Date (optional)", style = MaterialTheme.typography.labelSmall, color = NurseryColors.MutedInk)
+                            Text("Due Date (Optional)", style = MaterialTheme.typography.labelSmall, color = NurseryColors.MutedInk)
                             Text(
                                 text = dueDate.ifBlank { "Tap to pick date" },
                                 style = MaterialTheme.typography.bodySmall,
@@ -952,10 +1083,10 @@ private fun TodoEditorDialog(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (dueDate.isNotBlank()) {
                                 IconButton(onClick = { dueDate = "" }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Default.Close, contentDescription = "Clear due date", modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Close, contentDescription = "Clear Due Date", modifier = Modifier.size(16.dp))
                                 }
                             }
-                            Icon(Icons.Default.CalendarToday, contentDescription = "Pick due date", tint = NurseryColors.Maroon, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.CalendarToday, contentDescription = "Pick Due Date", tint = NurseryColors.Maroon, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -967,7 +1098,7 @@ private fun TodoEditorDialog(
                         customerId = ""
                         showCustomerSuggestions = true
                     },
-                    label = { Text("Customer (optional)") },
+                    label = { Text("Customer (Optional)") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1003,7 +1134,7 @@ private fun TodoEditorDialog(
                 if (initial == null && pendingOrders.isNotEmpty()) {
                     val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
                     Text(
-                        text = "Quick Reminder from Pending Order",
+                        text = "Quick Reminder From Pending Order",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = NurseryColors.Maroon
@@ -1021,7 +1152,7 @@ private fun TodoEditorDialog(
                                     }
                                     customerName = cName
                                     dueDate = order.dueDate
-                                    priority = TodoPriority.HIGH
+                                    priorityName = TodoPriority.HIGH.name
                                 },
                                 label = "#${order.memoNumber} ${order.customerName.ifBlank { "Order" }}"
                             )
@@ -1069,7 +1200,7 @@ private fun TodoEditorDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = { requestDismiss() }) { Text("Cancel") }
         }
     )
 }

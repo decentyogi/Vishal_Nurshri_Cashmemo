@@ -34,9 +34,9 @@ import java.util.TimeZone
 import kotlin.math.max
 
 enum class PlantRateImportPolicy(val label: String) {
-    ADD_NEW_AND_UPDATE_EXISTING("Add new + update existing"),
-    ADD_NEW_ONLY("Add new only (keep existing)"),
-    REPLACE_ALL("Replace all plant rates")
+    ADD_NEW_AND_UPDATE_EXISTING("Add New + Update Existing"),
+    ADD_NEW_ONLY("Add New Only (Keep Existing)"),
+    REPLACE_ALL("Replace All Plant Rates")
 }
 
 data class PlantRateImportSummary(

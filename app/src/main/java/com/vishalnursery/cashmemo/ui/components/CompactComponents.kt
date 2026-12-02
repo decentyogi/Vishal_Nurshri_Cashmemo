@@ -46,7 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.vishalnursery.cashmemo.domain.model.AppFontScalePreset
 import com.vishalnursery.cashmemo.domain.model.AppearanceSettings
 import com.vishalnursery.cashmemo.ui.theme.CashmemoTheme
 import com.vishalnursery.cashmemo.ui.theme.CompactTokens
@@ -206,7 +205,7 @@ fun CompactSearchBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Clear search",
+                        contentDescription = "Clear Search",
                         modifier = Modifier.size(CompactTokens.SearchClearIconSize),
                         tint = NurseryColors.MutedInk
                     )
@@ -481,7 +480,7 @@ private fun PreviewCompactShowcase() {
 @Composable
 private fun PreviewCompactScale10() {
     CashmemoTheme(
-        appearance = AppearanceSettings(scalePreset = AppFontScalePreset.MEDIUM)
+        appearance = AppearanceSettings(scaleOverride = 1.0f)
     ) { PreviewCompactShowcase() }
 }
 
@@ -489,7 +488,7 @@ private fun PreviewCompactScale10() {
 @Composable
 private fun PreviewCompactScale15() {
     CashmemoTheme(
-        appearance = AppearanceSettings(scalePreset = AppFontScalePreset.HUGE)
+        appearance = AppearanceSettings(scaleOverride = 1.5f)
     ) { PreviewCompactShowcase() }
 }
 
@@ -497,6 +496,6 @@ private fun PreviewCompactScale15() {
 @Composable
 private fun PreviewCompactScale20Narrow() {
     CashmemoTheme(
-        appearance = AppearanceSettings(scalePreset = AppFontScalePreset.CUSTOM, customScale = 2.0f)
+        appearance = AppearanceSettings(scaleOverride = 2.0f)
     ) { PreviewCompactShowcase() }
 }

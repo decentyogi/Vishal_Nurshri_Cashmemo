@@ -2,53 +2,135 @@ package com.vishalnursery.cashmemo.domain.model
 
 import kotlin.math.roundToInt
 
-/**
- * Text size presets for device-local UI scaling.
- * [FOLLOW_PHONE] leaves Android's system fontScale untouched.
- */
-enum class AppFontScalePreset(
-    val key: String,
-    val label: String,
-    val multiplier: Float?
-) {
-    FOLLOW_PHONE("follow_phone", "Follow phone", null),
-    SMALL("small", "Small", 0.90f),
-    MEDIUM("medium", "Medium", 1.00f),
-    LARGE("large", "Large", 1.15f),
-    EXTRA_LARGE("extra_large", "Extra large", 1.30f),
-    HUGE("huge", "Huge", 1.50f),
-    CUSTOM("custom", "Custom", null);
+enum class FontCategory(val key: String, val label: String) {
+    SANS_SERIF("SANS_SERIF", "Sans Serif"),
+    SERIF("SERIF", "Serif"),
+    DISPLAY("DISPLAY", "Display"),
+    HANDWRITING("HANDWRITING", "Handwriting"),
+    MONOSPACE("MONOSPACE", "Monospace");
 
     companion object {
-        fun fromKey(raw: String?): AppFontScalePreset {
-            return entries.firstOrNull { it.key == raw } ?: FOLLOW_PHONE
+        fun fromKey(raw: String?): FontCategory {
+            return entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) }
+                ?: SANS_SERIF
         }
     }
 }
 
-/**
- * Typography choices bundled locally (all SIL OFL 1.1 with Latin + Devanagari)
- * or loaded from a user-selected font file on this phone.
- */
-enum class AppFontOption(
-    val key: String,
-    val label: String,
-    val subtitle: String,
-    val isBuiltIn: Boolean
-) {
-    SYSTEM_DEFAULT("system_default", "Default (system)", "Phone's default font", true),
-    POPPINS("poppins", "Poppins", "Crisp geometric Hindi & English", true),
-    HIND("hind", "Hind", "Clear warm Devanagari UI sans", true),
-    MARTEL_SANS("martel_sans", "Martel Sans", "Clean tall high-legibility sans", true),
-    VESPER_LIBRE("vesper_libre", "Vesper Libre", "Classic bill-book serif", true),
-    YANTRA_MANAV("yantramanav", "Yantramanav", "Compact neutral tabular sans", true),
-    CUSTOM("custom", "Custom font…", "Use your own .ttf / .otf file", false);
+enum class FontPickerFilter(val label: String) {
+    ALL("All"),
+    DOWNLOADED("Downloaded"),
+    HINDI("Hindi"),
+    SANS_SERIF("Sans Serif"),
+    SERIF("Serif"),
+    DISPLAY("Display"),
+    HANDWRITING("Handwriting"),
+    MONOSPACE("Monospace")
+}
 
-    companion object {
-        fun fromKey(raw: String?): AppFontOption {
-            return entries.firstOrNull { it.key == raw } ?: SYSTEM_DEFAULT
-        }
-    }
+data class BundledFontInfo(
+    val id: String,
+    val family: String,
+    val category: FontCategory,
+    val hasDevanagari: Boolean,
+    val license: String,
+    val sizeBytes: Long = 0L
+)
+
+object AppearanceFonts {
+    const val SYSTEM_DEFAULT_ID = "system_default"
+    const val CUSTOM_ID = "custom"
+    const val POPPINS_ID = "poppins"
+    const val HIND_ID = "hind"
+    const val MARTEL_SANS_ID = "martel_sans"
+    const val VESPER_LIBRE_ID = "vesper_libre"
+    const val YANTRA_MANAV_ID = "yantramanav"
+
+    const val DEFAULT_DISPLAY_NAME = "Default (System)"
+
+    val INCLUDED: List<BundledFontInfo> = listOf(
+        BundledFontInfo(
+            id = SYSTEM_DEFAULT_ID,
+            family = DEFAULT_DISPLAY_NAME,
+            category = FontCategory.SANS_SERIF,
+            hasDevanagari = true,
+            license = "System"
+        ),
+        BundledFontInfo(
+            id = POPPINS_ID,
+            family = "Poppins",
+            category = FontCategory.SANS_SERIF,
+            hasDevanagari = true,
+            license = "OFL-1.1"
+        ),
+        BundledFontInfo(
+            id = HIND_ID,
+            family = "Hind",
+            category = FontCategory.SANS_SERIF,
+            hasDevanagari = true,
+            license = "OFL-1.1"
+        ),
+        BundledFontInfo(
+            id = MARTEL_SANS_ID,
+            family = "Martel Sans",
+            category = FontCategory.SANS_SERIF,
+            hasDevanagari = true,
+            license = "OFL-1.1"
+        ),
+        BundledFontInfo(
+            id = VESPER_LIBRE_ID,
+            family = "Vesper Libre",
+            category = FontCategory.SERIF,
+            hasDevanagari = true,
+            license = "OFL-1.1"
+        ),
+        BundledFontInfo(
+            id = YANTRA_MANAV_ID,
+            family = "Yantramanav",
+            category = FontCategory.SANS_SERIF,
+            hasDevanagari = true,
+            license = "OFL-1.1"
+        )
+    )
+
+    private val includedById = INCLUDED.associateBy { it.id }
+
+    fun isBundledOrSystem(id: String): Boolean = id in includedById
+
+    fun findBundled(id: String): BundledFontInfo? = includedById[id]
+}
+
+data class FontCatalogEntry(
+    val id: String = "",
+    val family: String = "",
+    val category: String = FontCategory.SANS_SERIF.key,
+    val hasDevanagari: Boolean = false,
+    val license: String = "",
+    val regularUrl: String = "",
+    val boldUrl: String? = null,
+    val sizeBytes: Long = 0L,
+    val sha256: String = "",
+    val boldSha256: String? = null,
+    val isVariable: Boolean = false
+) {
+    val parsedCategory: FontCategory
+        get() = FontCategory.fromKey(category)
+}
+
+data class FontCatalogDocument(
+    val schemaVersion: Int = 1,
+    val commitSha: String = "",
+    val fonts: List<FontCatalogEntry> = emptyList()
+)
+
+sealed interface FontDownloadState {
+    object Idle : FontDownloadState
+    data class Downloading(
+        val progressFraction: Float,
+        val bytesRead: Long,
+        val totalBytes: Long
+    ) : FontDownloadState
+    data class Error(val message: String) : FontDownloadState
 }
 
 object AppearanceScaleMath {
@@ -78,26 +160,44 @@ object AppearanceScaleMath {
 }
 
 /**
+ * Pure migration helper mapping legacy preset keys (`scale_preset`, `custom_scale`)
+ * to the single explicit `scaleOverride` (or null for follow-phone).
+ */
+object AppearanceScaleMigration {
+    private val LEGACY_MULTIPLIERS = mapOf(
+        "small" to 0.90f,
+        "medium" to 1.00f,
+        "large" to 1.15f,
+        "extra_large" to 1.30f,
+        "huge" to 1.50f
+    )
+
+    fun migrateLegacyScale(oldPresetKey: String?, oldCustomScale: Float?): Float? {
+        return when (oldPresetKey?.trim()?.lowercase()) {
+            "custom" -> oldCustomScale?.takeIf { it.isFinite() }?.let(AppearanceScaleMath::clampScale)
+            "follow_phone" -> null
+            in LEGACY_MULTIPLIERS -> LEGACY_MULTIPLIERS[oldPresetKey?.trim()?.lowercase()]
+                ?.let(AppearanceScaleMath::clampScale)
+            null, "" -> oldCustomScale?.takeIf { it.isFinite() }?.let(AppearanceScaleMath::clampScale)
+            else -> null
+        }
+    }
+}
+
+/**
  * Strictly device-local appearance preferences.
  * Never persisted in BusinessSettings, backups, or Firebase/legacy sync payloads.
  */
 data class AppearanceSettings(
-    val scalePreset: AppFontScalePreset = AppFontScalePreset.FOLLOW_PHONE,
-    val customScale: Float = AppearanceScaleMath.DEFAULT_CUSTOM_SCALE,
-    val fontOption: AppFontOption = AppFontOption.SYSTEM_DEFAULT,
+    val scaleOverride: Float? = null,
+    val fontId: String = AppearanceFonts.SYSTEM_DEFAULT_ID,
+    val fontDisplayName: String = AppearanceFonts.DEFAULT_DISPLAY_NAME,
     val customFontFileName: String = "",
     val customFontInternalName: String = "",
     val customFontHasDevanagari: Boolean = true
 ) {
-    /**
-     * Explicit scale multiplier to apply to LocalDensity, or null when Follow phone is selected
-     * so LocalDensity preserves the phone's system fontScale untouched.
-     */
-    fun resolveOverrideFontScale(): Float? = when (scalePreset) {
-        AppFontScalePreset.FOLLOW_PHONE -> null
-        AppFontScalePreset.CUSTOM -> AppearanceScaleMath.clampScale(customScale)
-        else -> scalePreset.multiplier?.let(AppearanceScaleMath::clampScale)
-    }
+    fun resolveOverrideFontScale(): Float? =
+        scaleOverride?.let(AppearanceScaleMath::clampScale)
 
     fun effectiveFontScale(systemFontScale: Float): Float {
         val safeSystem = if (systemFontScale.isFinite() && systemFontScale > 0f) systemFontScale else 1.0f
@@ -106,5 +206,18 @@ data class AppearanceSettings(
 
     fun effectiveScalePercent(systemFontScale: Float): Int {
         return (effectiveFontScale(systemFontScale) * 100f).roundToInt()
+    }
+
+    fun initialSliderScale(systemFontScale: Float): Float {
+        val base = resolveOverrideFontScale() ?: effectiveFontScale(systemFontScale)
+        return AppearanceScaleMath.snapCustomScale(base)
+    }
+
+    fun resolvedFontName(): String {
+        if (fontId == AppearanceFonts.CUSTOM_ID && customFontFileName.isNotBlank()) {
+            return customFontFileName
+        }
+        return AppearanceFonts.findBundled(fontId)?.family
+            ?: fontDisplayName.ifBlank { AppearanceFonts.DEFAULT_DISPLAY_NAME }
     }
 }

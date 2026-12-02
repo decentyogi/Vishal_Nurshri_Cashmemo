@@ -37,8 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import com.vishalnursery.cashmemo.domain.model.AppFontOption
-import com.vishalnursery.cashmemo.domain.model.AppFontScalePreset
+import com.vishalnursery.cashmemo.domain.model.AppearanceFonts
 import com.vishalnursery.cashmemo.domain.model.AppearanceSettings
 import com.vishalnursery.cashmemo.domain.model.BusinessSettings
 import com.vishalnursery.cashmemo.domain.model.CashMemo
@@ -69,17 +68,11 @@ import com.vishalnursery.cashmemo.ui.viewmodel.AppDestination
 import com.vishalnursery.cashmemo.ui.viewmodel.NotesUiState
 import com.vishalnursery.cashmemo.ui.viewmodel.RateScanUiState
 
-private fun sampleAppearance(scale: Float, font: AppFontOption = AppFontOption.POPPINS): AppearanceSettings {
+private fun sampleAppearance(scale: Float, fontId: String = AppearanceFonts.POPPINS): AppearanceSettings {
     return AppearanceSettings(
-        scalePreset = when (scale) {
-            0.9f -> AppFontScalePreset.SMALL
-            1.0f -> AppFontScalePreset.MEDIUM
-            1.3f -> AppFontScalePreset.EXTRA_LARGE
-            1.5f -> AppFontScalePreset.HUGE
-            else -> AppFontScalePreset.CUSTOM
-        },
-        customScale = scale,
-        fontOption = font
+        scaleOverride = scale,
+        fontId = fontId,
+        fontDisplayName = "Poppins"
     )
 }
 
@@ -168,7 +161,13 @@ private fun PreviewChromeShell(content: @Composable (Modifier) -> Unit) {
 }
 
 @Composable
-private fun PreviewHistoryFixture(modifier: Modifier = Modifier) {
+private fun PreviewHistoryFixture(
+    modifier: Modifier = Modifier,
+    historyTab: Int = 0,
+    activeFilter: MemoFilter = MemoFilter.ALL,
+    activeOrderFilter: OrderFilter = OrderFilter.ALL,
+    initialFiltersExpanded: Boolean = false
+) {
     val sampleMemo = CashMemo(
         id = "m1",
         memoNumber = "1001",
@@ -185,11 +184,11 @@ private fun PreviewHistoryFixture(modifier: Modifier = Modifier) {
         stats = DashboardStats(totalMemos = 1, totalSales = 1250.0, totalCollected = 750.0, totalPendingDues = 500.0),
         orderStats = OrderStats(),
         settings = BusinessSettings(),
-        historyTab = 0,
+        historyTab = historyTab,
         searchQuery = "",
         selectedDate = "",
-        activeFilter = MemoFilter.ALL,
-        activeOrderFilter = OrderFilter.ALL,
+        activeFilter = activeFilter,
+        activeOrderFilter = activeOrderFilter,
         onHistoryTabChange = {},
         onSearchQueryChange = {},
         onSelectedDateChange = {},
@@ -203,9 +202,8 @@ private fun PreviewHistoryFixture(modifier: Modifier = Modifier) {
         onShareMemoJpeg = {},
         onShareMemoPdf = {},
         onDeleteMemo = {},
-        onExportCsv = {},
-        onExportJsonBackup = {},
-        modifier = modifier
+        modifier = modifier,
+        initialFiltersExpanded = initialFiltersExpanded
     )
 }
 
@@ -369,4 +367,28 @@ private fun PreviewNotesReview15() {
 @Composable
 private fun PreviewNotesReview20Narrow() {
     CashmemoTheme(appearance = sampleAppearance(2.0f)) { PreviewNotesAndItemsFixture() }
+}
+
+@Preview(name = "History Sales Expanded 320dp - 1.0x", showBackground = true, widthDp = 320, heightDp = 640)
+@Composable
+private fun PreviewHistorySalesExpanded10() {
+    CashmemoTheme(appearance = sampleAppearance(1.0f)) {
+        PreviewHistoryFixture(historyTab = 0, activeFilter = MemoFilter.PENDING_DUE, initialFiltersExpanded = true)
+    }
+}
+
+@Preview(name = "History Sales Expanded 320dp - 1.5x", showBackground = true, widthDp = 320, heightDp = 640)
+@Composable
+private fun PreviewHistorySalesExpanded15() {
+    CashmemoTheme(appearance = sampleAppearance(1.5f)) {
+        PreviewHistoryFixture(historyTab = 0, activeFilter = MemoFilter.PENDING_DUE, initialFiltersExpanded = true)
+    }
+}
+
+@Preview(name = "History Orders Expanded 320dp - 2.0x", showBackground = true, widthDp = 320, heightDp = 640)
+@Composable
+private fun PreviewHistoryOrdersExpanded20() {
+    CashmemoTheme(appearance = sampleAppearance(2.0f)) {
+        PreviewHistoryFixture(historyTab = 1, activeOrderFilter = OrderFilter.PENDING, initialFiltersExpanded = true)
+    }
 }

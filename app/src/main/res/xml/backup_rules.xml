@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Device-local appearance, downloaded/custom font binaries, drafts, and updater UI flags -->
+    <exclude domain="file" path="custom_fonts" />
+    <exclude domain="file" path="fonts" />
+    <exclude domain="file" path="drafts" />
+    <exclude domain="file" path="datastore/vishal_appearance_prefs.preferences_pb" />
+    <exclude domain="file" path="datastore/vishal_updater_prefs.preferences_pb" />
+    <exclude domain="sharedpref" path="vishal_appearance_warm_cache.xml" />
+    <exclude domain="sharedpref" path="vishal_updater_prefs.xml" />
+</full-backup-content>

@@ -3,29 +3,29 @@
     <string name="app_name">Vishal Nursery Cashmemo</string>
 
     <!-- Central Sync Settings Section -->
-    <string name="sync_section_title">Central sync (Firebase)</string>
-    <string name="sync_section_summary_off">Off — local device only</string>
-    <string name="sync_section_summary_signed_out">On — sign in required</string>
-    <string name="sync_share_switch_title">Share data between my devices</string>
+    <string name="sync_section_title">Central Sync (Firebase)</string>
+    <string name="sync_section_summary_off">Off — Local Device Only</string>
+    <string name="sync_section_summary_signed_out">On — Sign In Required</string>
+    <string name="sync_share_switch_title">Share Data Between My Devices</string>
     <string name="sync_share_switch_subtitle">Sync cash memos, orders, customers, rates, payments &amp; notes across your shop phones</string>
     <string name="sync_email_label">Google / Shop Email</string>
     <string name="sync_password_label">Password</string>
-    <string name="sync_show_password">Show password</string>
-    <string name="sync_hide_password">Hide password</string>
-    <string name="sync_sign_in">Sign in</string>
-    <string name="sync_signing_in">Signing in…</string>
+    <string name="sync_show_password">Show Password</string>
+    <string name="sync_hide_password">Hide Password</string>
+    <string name="sync_sign_in">Sign In</string>
+    <string name="sync_signing_in">Signing In…</string>
     <string name="sync_signed_in_as">Signed in as %1$s</string>
-    <string name="sync_sign_out">Sign out</string>
-    <string name="sync_now">Sync now</string>
+    <string name="sync_sign_out">Sign Out</string>
+    <string name="sync_now">Sync Now</string>
     <string name="sync_syncing_now">Syncing…</string>
-    <string name="sync_setup_phone_action">Set up this phone</string>
-    <string name="sync_last_synced_label">Last synced: %1$s</string>
+    <string name="sync_setup_phone_action">Set Up This Phone</string>
+    <string name="sync_last_synced_label">Last Synced: %1$s</string>
     <string name="sync_last_synced_never">Never</string>
-    <string name="sync_last_synced_just_now">Just now</string>
-    <string name="sync_pending_count_label">Pending changes: %1$d</string>
-    <string name="sync_conflicts_row_title">Duplicate numbers (%1$d)</string>
+    <string name="sync_last_synced_just_now">Just Now</string>
+    <string name="sync_pending_count_label">Pending Changes: %1$d</string>
+    <string name="sync_conflicts_row_title">Duplicate Numbers (%1$d)</string>
     <string name="sync_conflicts_row_subtitle">Tap to review and pick free numbers</string>
-    <string name="sync_conflicts_sheet_title">Duplicate memo numbers</string>
+    <string name="sync_conflicts_sheet_title">Duplicate Memo Numbers</string>
 
     <!-- Plain Status Lines & Top Bar Chip -->
     <string name="sync_status_off">Sync is off</string>
@@ -35,21 +35,18 @@
     <string name="sync_status_offline">Offline — changes saved safely on this phone</string>
     <string name="sync_status_needs_attention">Needs attention: %1$s</string>
 
-    <string name="sync_chip_connecting">Connecting</string>
     <string name="sync_chip_synced">Synced</string>
-    <string name="sync_chip_syncing_count">Syncing %1$d</string>
     <string name="sync_chip_syncing">Syncing</string>
     <string name="sync_chip_offline">Offline</string>
-    <string name="sync_chip_attention">Needs attention</string>
-    <string name="sync_chip_content_desc">Central sync status: %1$s. Tap to open Central sync settings.</string>
+    <string name="sync_chip_attention">Needs Attention</string>
 
     <!-- First-Time Setup Bottom Sheet -->
-    <string name="sync_setup_title">Set up this phone</string>
+    <string name="sync_setup_title">Set Up This Phone</string>
     <string name="sync_setup_subtitle">Compare this phone and cloud counts before choosing how to start syncing.</string>
     <string name="sync_setup_loading">Checking cloud data counts…</string>
-    <string name="sync_setup_retry_check">Retry check</string>
-    <string name="sync_setup_table_type">Data type</string>
-    <string name="sync_setup_table_local">This phone</string>
+    <string name="sync_setup_retry_check">Retry Check</string>
+    <string name="sync_setup_table_type">Data Type</string>
+    <string name="sync_setup_table_local">This Phone</string>
     <string name="sync_setup_table_cloud">Cloud</string>
     <string name="sync_setup_type_bills">Bills &amp; Orders</string>
     <string name="sync_setup_type_customers">Customers</string>
@@ -57,9 +54,9 @@
     <string name="sync_setup_type_payments">Payments</string>
     <string name="sync_setup_type_notes">Notes</string>
     <string name="sync_setup_type_todos">To-Dos</string>
-    <string name="sync_setup_choice_upload_title">This is the first phone: upload my data</string>
+    <string name="sync_setup_choice_upload_title">This Is The First Phone: Upload My Data</string>
     <string name="sync_setup_choice_upload_desc">Pushes this phone\'s bills and catalog as the shared shop record.</string>
-    <string name="sync_setup_choice_join_title">Join: download data from the cloud</string>
+    <string name="sync_setup_choice_join_title">Join: Download Data From The Cloud</string>
     <string name="sync_setup_choice_join_desc">Safely merges cloud bills with this phone without deleting any bill.</string>
     <string name="sync_setup_safety_note">A safety backup of this phone is taken automatically before joining.</string>
     <string name="sync_setup_confirm">Confirm &amp; Start Sync</string>
@@ -68,65 +65,63 @@
     <string name="sync_setup_later">Close</string>
 
     <!-- Editor Live Number, Save Outcomes & Share-First -->
-    <string name="sync_next_free_live">Next free: #%1$d - live</string>
-    <string name="sync_not_confirmed_offline">Not confirmed (offline)</string>
+    <string name="sync_next_free_live">Next Free: #%1$d - Live</string>
+    <string name="sync_not_confirmed_offline">Not Confirmed (Offline)</string>
     <string name="sync_typed_number_taken_hint">#%1$s is used by %2$s</string>
     <string name="sync_saved_as_number">Saved as #%1$d</string>
     <string name="sync_saved_bumped">Someone saved #%1$d just before you - yours is #%2$d</string>
     <string name="sync_saved_offline_provisional">Saved offline - will confirm the number when you\'re back online</string>
-    <string name="sync_taken_dialog_title">Number already used</string>
+    <string name="sync_taken_dialog_title">Number Already Used</string>
     <string name="sync_taken_dialog_body">#%1$d is already used by %2$s.</string>
     <string name="sync_taken_use_suggestion">Use #%1$d</string>
-    <string name="sync_taken_pick_another">Pick another</string>
-    <string name="sync_offline_share_title">Confirm unconfirmed number?</string>
+    <string name="sync_taken_pick_another">Pick Another</string>
+    <string name="sync_offline_share_title">Confirm Unconfirmed Number?</string>
     <string name="sync_offline_share_body">Number is not confirmed yet. Share anyway?</string>
     <string name="sync_offline_share_confirm">Share</string>
     <string name="sync_offline_share_wait">Wait</string>
-    <string name="sync_save_failed_title">Save failed</string>
+    <string name="sync_save_failed_title">Save Failed</string>
     <string name="sync_retry">Retry</string>
     <string name="sync_cancel">Cancel</string>
     <string name="sync_unknown_customer">Customer</string>
     <string name="sync_remote_banner_changed">This memo was changed on another device</string>
     <string name="sync_remote_banner_deleted">This memo was deleted on another device</string>
-    <string name="sync_remote_banner_load">Load their version</string>
-    <string name="sync_remote_banner_keep">Keep mine</string>
-    <string name="sync_updated_from_another_device">Updated from another device</string>
+    <string name="sync_remote_banner_load">Load Their Version</string>
+    <string name="sync_remote_banner_keep">Keep Mine</string>
 
     <!-- History Badges & Duplicate Sheet -->
-    <string name="sync_badge_pending">Pending sync</string>
+    <string name="sync_badge_pending">Pending Sync</string>
     <string name="sync_badge_synced">Synced</string>
-    <string name="sync_badge_duplicate">Duplicate number</string>
+    <string name="sync_badge_duplicate">Duplicate Number</string>
     <string name="sync_duplicate_sheet_title">Duplicate #%1$s</string>
     <string name="sync_duplicate_owner_label">Owned on server by:</string>
     <string name="sync_duplicate_other_bill">%1$s • %2$s</string>
     <string name="sync_duplicate_owner_device">Device %1$s</string>
-    <string name="sync_duplicate_owner_unknown">Another shop device</string>
-    <string name="sync_duplicate_change_number">Change number</string>
-    <string name="sync_duplicate_keep_as_is">Keep as is</string>
-    <string name="sync_number_picker_title">Choose new number</string>
-    <string name="sync_number_picker_label">New number (next free #%1$d)</string>
-    <string name="sync_number_picker_save">Update number</string>
+    <string name="sync_duplicate_owner_unknown">Another Shop Device</string>
+    <string name="sync_duplicate_change_number">Change Number</string>
+    <string name="sync_duplicate_keep_as_is">Keep As Is</string>
+    <string name="sync_number_picker_title">Choose New Number</string>
+    <string name="sync_number_picker_label">New Number (Next Free #%1$d)</string>
+    <string name="sync_number_picker_save">Update Number</string>
 
     <!-- Device-local Appearance Settings -->
     <string name="appearance_title">Appearance</string>
-    <string name="appearance_device_local_note">Applies to this phone only.</string>
-    <string name="appearance_text_size_label">Text size</string>
-    <string name="appearance_custom_size_label">Custom size: %1$d%%</string>
-    <string name="appearance_decrease_size_desc">Decrease text size</string>
-    <string name="appearance_increase_size_desc">Increase text size</string>
-    <string name="appearance_font_label">App font</string>
-    <string name="appearance_pick_custom_font">Custom font…</string>
-    <string name="appearance_replace_custom_font">Change file</string>
-    <string name="appearance_remove_custom_font">Remove custom font</string>
+    <string name="appearance_device_local_note">Applies to this app only.</string>
+    <string name="appearance_custom_size_label">Custom Size: %1$d%%</string>
+    <string name="appearance_decrease_size_desc">Decrease Text Size</string>
+    <string name="appearance_increase_size_desc">Increase Text Size</string>
+    <string name="appearance_font_label">Font</string>
+    <string name="appearance_pick_custom_font">Custom Font File…</string>
+    <string name="appearance_replace_custom_font">Change File</string>
+    <string name="appearance_remove_custom_font">Remove Custom Font</string>
     <string name="appearance_custom_font_devanagari_hint">Hindi letters will use the default font</string>
-    <string name="appearance_custom_font_saved_label">File: %1$s</string>
     <string name="appearance_custom_font_pick_failed">Could not load that font file.</string>
-    <string name="appearance_preview_title">Live preview</string>
-    <string name="appearance_preview_shop_hindi_fallback">नर्सरी कैशमेमो</string>
-    <string name="appearance_preview_shop_english_fallback">Cashmemo</string>
-    <string name="appearance_preview_customer_sample">Sample customer / नमूना बिल</string>
-    <string name="appearance_preview_status_paid">Paid</string>
-    <string name="appearance_preview_chip">Classic</string>
-    <string name="appearance_preview_button">Share</string>
-    <string name="appearance_reset_default">Reset to default</string>
+    <string name="appearance_reset_default">Reset To Default</string>
+
+    <!-- Font Picker Dialog -->
+    <string name="font_picker_title">Choose Font</string>
+    <string name="font_picker_section_included">Included</string>
+    <string name="font_picker_section_google">Google Fonts</string>
+    <string name="font_picker_choose_file">Choose File</string>
+    <string name="font_picker_offline_banner">You\'re offline. Only downloaded fonts can be used.</string>
+    <string name="font_picker_delete_all">Delete All Downloaded Fonts</string>
 </resources>

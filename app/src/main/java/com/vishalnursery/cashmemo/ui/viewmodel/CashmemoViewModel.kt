@@ -5,6 +5,11 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.vishalnursery.cashmemo.data.local.DraftStore
+import com.vishalnursery.cashmemo.data.local.EditorDraft
+import com.vishalnursery.cashmemo.data.local.NavigationDraft
+import com.vishalnursery.cashmemo.data.local.RateImportDialogDraft
+import com.vishalnursery.cashmemo.data.local.ScannerDialogDraft
 import com.vishalnursery.cashmemo.data.ocr.GeminiVisionService
 import com.vishalnursery.cashmemo.data.repository.CashmemoRepository
 import com.vishalnursery.cashmemo.data.repository.PlantRateImportPolicy
@@ -67,7 +72,8 @@ import java.util.Locale
 class CashmemoViewModel(
     private val repository: CashmemoRepository,
     private val geminiService: GeminiVisionService,
-    private val syncController: SyncController? = null
+    private val syncController: SyncController? = null,
+    val draftStore: DraftStore? = null
 ) : ViewModel() {
 
     private val searchQueryFlow = MutableStateFlow("")
@@ -93,11 +99,72 @@ class CashmemoViewModel(
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
     private var initializedEditorNumber = false
-    private var lastRemoteToastAtMs: Long = 0L
 
     init {
+        restoreDraftsOnStartup()
         observeStateStreams()
         observeSyncStreams()
+    }
+
+    private fun restoreDraftsOnStartup() {
+        val store = draftStore ?: return
+        runCatching {
+            store.purgeExpiredAndCorrupt()
+            val nav = store.readNavigation()
+            val ed = store.readEditor()
+            val sc = store.readScannerDialog()
+            val rt = store.readRateImportDialog()
+
+            if (nav == null && ed == null && sc == null && rt == null) return
+
+            val restoredDest = nav?.activeDestinationName?.let { name ->
+                AppDestination.entries.firstOrNull { it.name == name }
+            } ?: AppDestination.EDITOR
+            if (restoredDest != AppDestination.EDITOR) {
+                backStack.clear()
+                backStack.addLast(AppDestination.EDITOR)
+            }
+            val restoredHistoryTab = (nav?.historyTab ?: 0).coerceIn(0, 1)
+            historyTabFlow.value = restoredHistoryTab
+
+            if (ed != null && ed.hasUserContent()) {
+                initializedEditorNumber = true
+            }
+
+            _uiState.update { current ->
+                current.copy(
+                    activeDestination = restoredDest,
+                    canGoBack = backStack.isNotEmpty(),
+                    historyTab = restoredHistoryTab,
+                    ledgerTab = (nav?.ledgerTab ?: 0).coerceIn(0, 1),
+                    notesTab = (nav?.notesTab ?: 0).coerceIn(0, 1),
+                    selectedCustomerId = nav?.selectedCustomerId,
+                    editor = if (ed != null && ed.hasUserContent()) ed.toEditorUiState() else current.editor,
+                    editorDraftRestored = ed != null && ed.hasUserContent(),
+                    scanner = if (sc != null) {
+                        current.scanner.copy(
+                            isAiPasteOpen = sc.isAiPasteOpen,
+                            aiPasteText = sc.aiPasteText,
+                            aiPasteImageUri = sc.aiPasteImageUri,
+                            pendingAiReview = sc.pendingAiReview
+                        )
+                    } else current.scanner,
+                    scannerDraftRestored = sc != null && (sc.isAiPasteOpen || sc.pendingAiReview != null),
+                    rateScan = if (rt != null) {
+                        val src = RateReviewSource.entries.firstOrNull { it.name == rt.pendingSourceName }
+                            ?: RateReviewSource.FILE
+                        current.rateScan.copy(
+                            isPasteOpen = rt.isPasteOpen,
+                            pasteText = rt.pasteText,
+                            imageUri = rt.imageUri,
+                            pendingRows = rt.pendingRows,
+                            pendingSource = src
+                        )
+                    } else current.rateScan,
+                    rateDraftRestored = rt != null && (rt.isPasteOpen || !rt.pendingRows.isNullOrEmpty())
+                )
+            }
+        }
     }
 
     private fun observeStateStreams() {
@@ -288,18 +355,13 @@ class CashmemoViewModel(
         }
 
         viewModelScope.launch {
-            controller.remoteSyncPulse.collect {
-                val current = _uiState.value
-                if (!current.centralSync.syncEnabled) return@collect
-                if (current.activeDestination == AppDestination.EDITOR &&
-                    current.editor.remoteChangeBanner != null
-                ) {
-                    return@collect
-                }
-                val now = System.currentTimeMillis()
-                if (now - lastRemoteToastAtMs >= 15_000L) {
-                    lastRemoteToastAtMs = now
-                    _events.emit(UiEvent.ShowMessage("Updated from another device"))
+            controller.remoteSyncPulse.collect { pulseTimestamp ->
+                _uiState.update { current ->
+                    current.copy(
+                        centralSync = current.centralSync.copy(
+                            remotePulseAtMs = pulseTimestamp
+                        )
+                    )
                 }
             }
         }
@@ -338,6 +400,7 @@ class CashmemoViewModel(
                 canGoBack = backStack.isNotEmpty()
             )
         }
+        persistNavigationDraft()
     }
 
     fun navigateTo(destination: AppDestination) {
@@ -353,7 +416,36 @@ class CashmemoViewModel(
                 canGoBack = backStack.isNotEmpty()
             )
         }
+        persistNavigationDraft()
         return true
+    }
+
+    fun setLedgerTab(tab: Int) {
+        _uiState.update { it.copy(ledgerTab = tab.coerceIn(0, 1)) }
+        persistNavigationDraft()
+    }
+
+    fun setNotesTab(tab: Int) {
+        _uiState.update { it.copy(notesTab = tab.coerceIn(0, 1)) }
+        persistNavigationDraft()
+    }
+
+    fun setSelectedCustomerId(customerId: String?) {
+        _uiState.update { it.copy(selectedCustomerId = customerId) }
+        persistNavigationDraft()
+    }
+
+    private fun persistNavigationDraft() {
+        val state = _uiState.value
+        draftStore?.scheduleSaveNavigation(
+            NavigationDraft(
+                activeDestinationName = state.activeDestination.name,
+                historyTab = state.historyTab,
+                ledgerTab = state.ledgerTab,
+                notesTab = state.notesTab,
+                selectedCustomerId = state.selectedCustomerId
+            )
+        )
     }
 
     fun closeSettings() {
@@ -441,7 +533,7 @@ class CashmemoViewModel(
                 }
             }.onSuccess { apkFile ->
                 _uiState.update { it.copy(updateState = UpdateState.ReadyToInstall(apkFile)) }
-                UpdateChecker.installApk(context, apkFile)
+                _events.emit(UiEvent.RequestApkInstall(apkFile))
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -454,8 +546,10 @@ class CashmemoViewModel(
         }
     }
 
-    fun installDownloadedApk(context: Context, file: File) {
-        UpdateChecker.installApk(context, file)
+    fun installDownloadedApk(@Suppress("UNUSED_PARAMETER") context: Context, file: File) {
+        viewModelScope.launch {
+            _events.emit(UiEvent.RequestApkInstall(file))
+        }
     }
 
     fun cancelUpdateDownload() {
@@ -624,9 +718,11 @@ class CashmemoViewModel(
                             extractedRawText = preview.rawTranscription,
                             pendingAiReview = preview,
                             errorMessage = null
-                        )
+                        ),
+                        scannerDraftRestored = false
                     )
                 }
+                persistScannerDraft()
                 _events.emit(UiEvent.ShowMessage("AI extracted ${preview.items.size} item(s). Review & confirm!"))
             }.onFailure { err ->
                 val errorMsg = mapGeminiError(err)
@@ -668,14 +764,27 @@ class CashmemoViewModel(
                 )
             )
         }
+        persistScannerDraft()
     }
 
     fun closeAiPaste() {
-        _uiState.update { it.copy(scanner = it.scanner.copy(isAiPasteOpen = false)) }
+        _uiState.update {
+            it.copy(
+                scanner = it.scanner.copy(isAiPasteOpen = false, aiPasteText = ""),
+                scannerDraftRestored = false
+            )
+        }
+        draftStore?.clearScannerDialog()
     }
 
     fun updateAiPasteText(text: String) {
         _uiState.update { it.copy(scanner = it.scanner.copy(aiPasteText = text)) }
+        persistScannerDraft()
+    }
+
+    fun updatePendingAiReviewDraft(preview: AiScanPreview) {
+        _uiState.update { it.copy(scanner = it.scanner.copy(pendingAiReview = preview)) }
+        persistScannerDraft()
     }
 
     fun submitAiPaste() {
@@ -687,13 +796,47 @@ class CashmemoViewModel(
                 scanner = it.scanner.copy(
                     isAiPasteOpen = false,
                     aiPasteText = ""
-                )
+                ),
+                scannerDraftRestored = false
             )
         }
+        draftStore?.clearScannerDialog()
     }
 
     fun dismissAiReviewDialog() {
-        _uiState.update { it.copy(scanner = it.scanner.copy(pendingAiReview = null)) }
+        _uiState.update {
+            it.copy(
+                scanner = it.scanner.copy(pendingAiReview = null),
+                scannerDraftRestored = false
+            )
+        }
+        draftStore?.clearScannerDialog()
+    }
+
+    fun discardRestoredScannerDraft() {
+        _uiState.update {
+            it.copy(
+                scanner = it.scanner.copy(
+                    isAiPasteOpen = false,
+                    aiPasteText = "",
+                    pendingAiReview = null
+                ),
+                scannerDraftRestored = false
+            )
+        }
+        draftStore?.clearScannerDialog()
+    }
+
+    private fun persistScannerDraft() {
+        val sc = _uiState.value.scanner
+        draftStore?.scheduleSaveScannerDialog(
+            ScannerDialogDraft(
+                isAiPasteOpen = sc.isAiPasteOpen,
+                aiPasteText = sc.aiPasteText,
+                aiPasteImageUri = sc.aiPasteImageUri,
+                pendingAiReview = sc.pendingAiReview
+            )
+        )
     }
 
     fun applyAiReviewToEditor(edited: AiScanPreview) {
@@ -721,6 +864,8 @@ class CashmemoViewModel(
         } else null
         go(AppDestination.EDITOR) {
             it.copy(
+                editorDraftRestored = false,
+                scannerDraftRestored = false,
                 scanner = it.scanner.copy(pendingAiReview = null),
                 editor = EditorUiState(
                     memoNumber = finalNo,
@@ -747,6 +892,7 @@ class CashmemoViewModel(
                 )
             )
         }
+        persistEditorDraftNow()
     }
 
     fun openReviewFromLastScan() {
@@ -779,6 +925,7 @@ class CashmemoViewModel(
         val settings = _uiState.value.settings
         go(AppDestination.EDITOR) {
             it.copy(
+                editorDraftRestored = false,
                 editor = EditorUiState(
                     editingMemoId = null,
                     memoNumber = defaultNewMemoNumber(MemoType.CASH),
@@ -791,6 +938,27 @@ class CashmemoViewModel(
                 )
             )
         }
+        draftStore?.clearEditor()
+    }
+
+    fun discardRestoredEditorDraft() {
+        val settings = _uiState.value.settings
+        _uiState.update {
+            it.copy(
+                editorDraftRestored = false,
+                editor = EditorUiState(
+                    editingMemoId = null,
+                    memoNumber = defaultNewMemoNumber(MemoType.CASH),
+                    numberTouchedByUser = false,
+                    date = CashMemo.todayFormatted(),
+                    taxPercentageText = if (settings.enableTax && settings.defaultTaxPercentage > 0) {
+                        formatEditableNumber(settings.defaultTaxPercentage)
+                    } else "",
+                    rateLinks = emptyMap()
+                )
+            )
+        }
+        draftStore?.clearEditor()
     }
 
     fun updateMemoNumber(value: String) {
@@ -1244,8 +1412,12 @@ class CashmemoViewModel(
                 ?: repository.getMemoById(editingId)
             if (remoteMemo != null) {
                 _uiState.update {
-                    it.copy(editor = remoteMemo.toEditorState(isNewDraft = false))
+                    it.copy(
+                        editorDraftRestored = false,
+                        editor = remoteMemo.toEditorState(isNewDraft = false)
+                    )
                 }
+                persistEditorDraftNow()
             } else {
                 _uiState.update {
                     it.copy(editor = it.editor.copy(remoteChangeBanner = null))
@@ -1663,6 +1835,7 @@ class CashmemoViewModel(
         go(AppDestination.HISTORY, replaceCurrent = true) {
             it.copy(
                 historyTab = targetTab,
+                editorDraftRestored = false,
                 editor = EditorUiState(
                     editingMemoId = null,
                     memoType = MemoType.CASH,
@@ -1676,6 +1849,7 @@ class CashmemoViewModel(
                 )
             )
         }
+        draftStore?.clearEditor()
     }
 
     private fun buildTransientMemoForExport(): CashMemo {
@@ -1775,32 +1949,38 @@ class CashmemoViewModel(
     fun setHistoryTab(tab: Int) {
         historyTabFlow.value = tab
         _uiState.update { it.copy(historyTab = tab) }
+        persistNavigationDraft()
     }
 
     fun editMemo(memo: CashMemo) {
         go(AppDestination.EDITOR) {
             it.copy(
+                editorDraftRestored = false,
                 editor = memo.toEditorState(isNewDraft = false)
             )
         }
+        persistEditorDraftNow()
     }
 
     fun duplicateMemo(memo: CashMemo) {
         val nextNum = defaultNewMemoNumber(memo.memoType)
         go(AppDestination.EDITOR) {
             it.copy(
+                editorDraftRestored = false,
                 editor = memo.toEditorState(isNewDraft = true).copy(
                     memoNumber = nextNum,
                     numberTouchedByUser = false
                 )
             )
         }
+        persistEditorDraftNow()
     }
 
     fun startDeliverOrder(order: CashMemo) {
         val hasAdvance = order.paidAmount > 0.009
         go(AppDestination.EDITOR) {
             it.copy(
+                editorDraftRestored = false,
                 editor = EditorUiState(
                     editingMemoId = null,
                     memoType = MemoType.CASH,
@@ -1833,6 +2013,7 @@ class CashmemoViewModel(
                 )
             )
         }
+        persistEditorDraftNow()
         viewModelScope.launch {
             _events.emit(UiEvent.ShowMessage("Converting Order #${order.memoNumber} to Cash Memo"))
         }
@@ -1974,9 +2155,11 @@ class CashmemoViewModel(
 
         go(AppDestination.EDITOR) {
             it.copy(
+                editorDraftRestored = false,
                 editor = finalEditor
             )
         }
+        persistEditorDraftNow()
         if (lastTier != null && lastTier) {
             viewModelScope.launch {
                 _events.emit(UiEvent.ShowMessage("${customer.name}: Wholesale (from last bill)"))
@@ -2207,14 +2390,22 @@ class CashmemoViewModel(
                 )
             )
         }
+        persistRateImportDraft()
     }
 
     fun closeRatePaste() {
-        _uiState.update { it.copy(rateScan = it.rateScan.copy(isPasteOpen = false, pasteText = "")) }
+        _uiState.update {
+            it.copy(
+                rateScan = it.rateScan.copy(isPasteOpen = false, pasteText = ""),
+                rateDraftRestored = false
+            )
+        }
+        draftStore?.clearRateImportDialog()
     }
 
     fun updateRatePasteText(text: String) {
         _uiState.update { it.copy(rateScan = it.rateScan.copy(pasteText = text)) }
+        persistRateImportDraft()
     }
 
     fun submitRatePaste() {
@@ -2229,9 +2420,11 @@ class CashmemoViewModel(
                         isPasteOpen = false,
                         pendingRows = rows,
                         pendingSource = RateReviewSource.PASTE
-                    )
+                    ),
+                    rateDraftRestored = false
                 )
             }
+            persistRateImportDraft()
         }
     }
 
@@ -2242,18 +2435,77 @@ class CashmemoViewModel(
                     pendingRows = rows,
                     pendingSource = source,
                     errorMessage = null
-                )
+                ),
+                rateDraftRestored = false
             )
         }
+        persistRateImportDraft()
+    }
+
+    fun updatePendingRateReviewDraft(
+        rows: List<ParsedRateRow>,
+        selectedIds: Set<String>?,
+        policyName: String?
+    ) {
+        _uiState.update {
+            it.copy(rateScan = it.rateScan.copy(pendingRows = rows))
+        }
+        val rt = _uiState.value.rateScan
+        draftStore?.scheduleSaveRateImportDialog(
+            RateImportDialogDraft(
+                isPasteOpen = rt.isPasteOpen,
+                pasteText = rt.pasteText,
+                imageUri = rt.imageUri,
+                pendingSourceName = rt.pendingSource.name,
+                pendingRows = rows,
+                selectedRowIds = selectedIds?.toList(),
+                policyName = policyName
+            )
+        )
     }
 
     fun dismissRateReview() {
         val current = _uiState.value.rateScan
         if (current.pendingSource == RateReviewSource.PASTE) {
             _uiState.update { it.copy(rateScan = it.rateScan.copy(isPasteOpen = true, pendingRows = null)) }
+            persistRateImportDraft()
         } else {
-            _uiState.update { it.copy(rateScan = it.rateScan.copy(pendingRows = null)) }
+            _uiState.update {
+                it.copy(
+                    rateScan = it.rateScan.copy(pendingRows = null),
+                    rateDraftRestored = false
+                )
+            }
+            draftStore?.clearRateImportDialog()
         }
+    }
+
+    fun discardRestoredRateDraft() {
+        _uiState.update {
+            it.copy(
+                rateScan = it.rateScan.copy(
+                    isPasteOpen = false,
+                    pasteText = "",
+                    imageUri = null,
+                    pendingRows = null
+                ),
+                rateDraftRestored = false
+            )
+        }
+        draftStore?.clearRateImportDialog()
+    }
+
+    private fun persistRateImportDraft() {
+        val rt = _uiState.value.rateScan
+        draftStore?.scheduleSaveRateImportDialog(
+            RateImportDialogDraft(
+                isPasteOpen = rt.isPasteOpen,
+                pasteText = rt.pasteText,
+                imageUri = rt.imageUri,
+                pendingSourceName = rt.pendingSource.name,
+                pendingRows = rt.pendingRows
+            )
+        )
     }
 
     fun confirmRateImport(rows: List<PlantRate>, policy: PlantRateImportPolicy) {
@@ -2264,9 +2516,11 @@ class CashmemoViewModel(
                         pendingRows = null,
                         pasteText = "",
                         imageUri = null
-                    )
+                    ),
+                    rateDraftRestored = false
                 )
             }
+            draftStore?.clearRateImportDialog()
         }
     }
 
@@ -2412,6 +2666,14 @@ class CashmemoViewModel(
 
     private fun updateEditor(transform: (EditorUiState) -> EditorUiState) {
         _uiState.update { it.copy(editor = transform(it.editor)) }
+        persistEditorDraftNow()
+    }
+
+    private fun persistEditorDraftNow() {
+        val editor = _uiState.value.editor
+        draftStore?.scheduleSaveEditor(
+            EditorDraft.fromEditorUiState(editor, System.currentTimeMillis())
+        )
     }
 
     private fun updateItemAt(index: Int, transform: (MemoItem) -> MemoItem) {
@@ -2592,11 +2854,12 @@ class CashmemoViewModel(
     class Factory(
         private val repository: CashmemoRepository,
         private val geminiService: GeminiVisionService,
-        private val syncController: SyncController? = null
+        private val syncController: SyncController? = null,
+        private val draftStore: DraftStore? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return CashmemoViewModel(repository, geminiService, syncController) as T
+            return CashmemoViewModel(repository, geminiService, syncController, draftStore) as T
         }
     }
 }

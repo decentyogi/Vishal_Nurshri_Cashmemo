@@ -94,6 +94,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,12 +135,15 @@ import com.vishalnursery.cashmemo.domain.util.CustomerMatcher
 import com.vishalnursery.cashmemo.domain.util.IndianCurrencyFormatter
 import com.vishalnursery.cashmemo.ui.components.CompactCard
 import com.vishalnursery.cashmemo.ui.components.CompactTextField
+import com.vishalnursery.cashmemo.ui.components.DiscardChangesConfirmDialog
+import com.vishalnursery.cashmemo.ui.components.DraftRestoredChip
 import com.vishalnursery.cashmemo.ui.components.LocalBottomOverlayInset
 import com.vishalnursery.cashmemo.ui.components.MemoNumberSyncStatusRow
 import com.vishalnursery.cashmemo.ui.components.RemoteMemoChangedBanner
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
 import com.vishalnursery.cashmemo.ui.components.SectionLabel
 import com.vishalnursery.cashmemo.ui.components.UpiQrDialog
+import com.vishalnursery.cashmemo.ui.components.rememberFallbackVerticalOverscrollModifier
 import com.vishalnursery.cashmemo.ui.theme.CompactTokens
 import com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
@@ -162,6 +166,8 @@ fun ReviewEditorScreen(
     plantRates: List<PlantRate>,
     centralSync: CentralSyncUiState = CentralSyncUiState(),
     focusMemoNumberNonce: Int = 0,
+    draftRestored: Boolean = false,
+    onDiscardRestoredDraft: () -> Unit = {},
     onSnapToLiveNumber: () -> Unit = {},
     onLoadRemoteVersion: () -> Unit = {},
     onKeepLocalVersion: () -> Unit = {},
@@ -216,12 +222,42 @@ fun ReviewEditorScreen(
         }
     }
 
-    var showRawOcr by remember { mutableStateOf(false) }
-    var showQrDialog by remember { mutableStateOf(false) }
-    var showShareSheet by remember { mutableStateOf(false) }
-    var showDeliveryDatePicker by remember { mutableStateOf(false) }
+    var showRawOcr by rememberSaveable { mutableStateOf(false) }
+    var showQrDialog by rememberSaveable { mutableStateOf(false) }
+    var showShareSheet by rememberSaveable { mutableStateOf(false) }
+    var showDeliveryDatePicker by rememberSaveable { mutableStateOf(false) }
+    var showNewMemoConfirm by rememberSaveable { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val memoNumberFocusRequester = remember { FocusRequester() }
+    val (fallbackOverscrollModifier, _) = rememberFallbackVerticalOverscrollModifier {
+        scrollState.canScrollBackward || scrollState.canScrollForward
+    }
+
+    val hasUnsavedDraftContent = remember(editorState, draftRestored) {
+        draftRestored ||
+            editorState.customerName.isNotBlank() ||
+            editorState.customerMobile.isNotBlank() ||
+            editorState.customerAddress.isNotBlank() ||
+            editorState.paymentStatusNote.isNotBlank() ||
+            editorState.paidAmountText.isNotBlank() ||
+            editorState.previousDuesText.isNotBlank() ||
+            editorState.discountText.isNotBlank() ||
+            editorState.rawOcrText.isNotBlank() ||
+            editorState.dueDate.isNotBlank() ||
+            editorState.editingMemoId != null ||
+            editorState.items.any {
+                it.description.isNotBlank() || it.quantity != 1.0 || it.rate != 0.0
+            }
+    }
+
+    DiscardChangesConfirmDialog(
+        visible = showNewMemoConfirm,
+        onKeepEditing = { showNewMemoConfirm = false },
+        onDiscard = {
+            showNewMemoConfirm = false
+            onNewMemo()
+        }
+    )
 
     LaunchedEffect(focusMemoNumberNonce) {
         if (focusMemoNumberNonce > 0) {
@@ -262,8 +298,8 @@ fun ReviewEditorScreen(
         }
     }
 
-    // Active expanded row tracker by ID (survives drag reordering)
-    var expandedItemId by remember { mutableStateOf<String?>(editorState.items.firstOrNull()?.id) }
+    // Active expanded row tracker by ID (survives drag reordering and configuration changes)
+    var expandedItemId by rememberSaveable { mutableStateOf<String?>(editorState.items.firstOrNull()?.id) }
     var pendingExpandNewRow by remember { mutableStateOf(false) }
     var isReorderMode by remember { mutableStateOf(false) }
     var draggedItemId by remember { mutableStateOf<String?>(null) }
@@ -646,7 +682,7 @@ fun ReviewEditorScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Last bill: $tierLabel — tap to switch",
+                    text = "Last Bill: $tierLabel — Tap To Switch",
                     style = MaterialTheme.typography.labelSmall,
                     color = NurseryColors.BotanicalGreen,
                     fontWeight = FontWeight.Bold,
@@ -666,6 +702,7 @@ fun ReviewEditorScreen(
                     scrollViewportTopInRoot = coords.positionInRoot().y
                     scrollViewportHeightPx = coords.size.height.toFloat()
                 }
+                .then(fallbackOverscrollModifier)
                 .verticalScroll(scrollState)
                 .padding(
                     horizontal = CompactTokens.ListHorizontalPadding,
@@ -673,6 +710,11 @@ fun ReviewEditorScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(CompactTokens.ListItemSpacing)
         ) {
+            DraftRestoredChip(
+                visible = draftRestored,
+                onDiscard = onDiscardRestoredDraft
+            )
+
             RemoteMemoChangedBanner(
                 banner = editorState.remoteChangeBanner,
                 onLoadRemote = onLoadRemoteVersion,
@@ -694,7 +736,7 @@ fun ReviewEditorScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Scanned AI / OCR Reference (Tap to inspect)",
+                            text = "Scanned AI / OCR Reference (Tap To Inspect)",
                             style = MaterialTheme.typography.labelLarge,
                             color = NurseryColors.BotanicalGreen,
                             fontWeight = FontWeight.Bold,
@@ -825,7 +867,7 @@ fun ReviewEditorScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Expected Delivery (optional)",
+                                        text = "Expected Delivery (Optional)",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = NurseryColors.MutedInk
                                     )
@@ -844,7 +886,7 @@ fun ReviewEditorScreen(
                                         ) {
                                             Icon(
                                                 Icons.Default.Close,
-                                                contentDescription = "Clear delivery date",
+                                                contentDescription = "Clear Delivery Date",
                                                 modifier = Modifier.size(16.dp),
                                                 tint = NurseryColors.MutedInk
                                             )
@@ -852,7 +894,7 @@ fun ReviewEditorScreen(
                                     }
                                     Icon(
                                         Icons.Default.CalendarToday,
-                                        contentDescription = "Pick delivery date",
+                                        contentDescription = "Pick Delivery Date",
                                         tint = NurseryColors.Maroon,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -1371,10 +1413,10 @@ fun ReviewEditorScreen(
                             }
                         } else {
                             // Active expanded card
-                            var qtyInput by remember(item.id) {
+                            var qtyInput by rememberSaveable(item.id) {
                                 mutableStateOf(formatCleanNumber(item.quantity, blankIfZero = false))
                             }
-                            var rateInput by remember(item.id) {
+                            var rateInput by rememberSaveable(item.id) {
                                 mutableStateOf(formatCleanNumber(item.rate, blankIfZero = true))
                             }
                             val descFocusRequester = remember { FocusRequester() }
@@ -1636,7 +1678,7 @@ fun ReviewEditorScreen(
                                                             )
                                                             Spacer(Modifier.width(4.dp))
                                                             Text(
-                                                                text = "Save \"${item.description.trim()}\" to Plant Rates",
+                                                                text = "Save \"${item.description.trim()}\" To Plant Rates",
                                                                 style = MaterialTheme.typography.labelSmall,
                                                                 color = NurseryColors.BotanicalGreen,
                                                                 fontWeight = FontWeight.Bold
@@ -1860,7 +1902,7 @@ fun ReviewEditorScreen(
                             CompactTextField(
                                 value = editorState.paidAmountText,
                                 onValueChange = onUpdatePaidAmount,
-                                label = { Text("Paid (blank = full)") },
+                                label = { Text("Paid (Blank = Full)") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.fillMaxWidth()
@@ -1879,7 +1921,7 @@ fun ReviewEditorScreen(
                                 CompactTextField(
                                     value = editorState.paidAmountText,
                                     onValueChange = onUpdatePaidAmount,
-                                    label = { Text("Paid (blank = full)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    label = { Text("Paid (Blank = Full)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     modifier = Modifier.weight(1f)
@@ -1890,7 +1932,7 @@ fun ReviewEditorScreen(
                         CompactTextField(
                             value = editorState.paidAmountText,
                             onValueChange = onUpdatePaidAmount,
-                            label = { Text("Advance Paid (optional)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            label = { Text("Advance Paid (Optional)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.fillMaxWidth()
@@ -1920,7 +1962,7 @@ fun ReviewEditorScreen(
                         onValueChange = onUpdatePaymentNote,
                         label = {
                             Text(
-                                if (editorState.isOrder) "Order Note (optional)" else "Settlement Note (e.g. Carry Forward, Paid Online)",
+                                if (editorState.isOrder) "Order Note (Optional)" else "Settlement Note (Carry Forward, Paid Online)",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1974,7 +2016,13 @@ fun ReviewEditorScreen(
             }
 
             OutlinedButton(
-                onClick = onNewMemo,
+                onClick = {
+                    if (hasUnsavedDraftContent) {
+                        showNewMemoConfirm = true
+                    } else {
+                        onNewMemo()
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Clear & Start New Blank Memo")

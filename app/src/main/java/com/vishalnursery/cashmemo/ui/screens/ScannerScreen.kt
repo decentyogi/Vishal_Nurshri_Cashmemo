@@ -88,6 +88,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,6 +120,8 @@ import com.vishalnursery.cashmemo.domain.util.AiPrompts
 import com.vishalnursery.cashmemo.domain.util.AiTextParser
 import com.vishalnursery.cashmemo.domain.util.IndianCurrencyFormatter
 import com.vishalnursery.cashmemo.ui.components.AiPasteSheet
+import com.vishalnursery.cashmemo.ui.components.DiscardChangesConfirmDialog
+import com.vishalnursery.cashmemo.ui.components.DraftRestoredChip
 import com.vishalnursery.cashmemo.ui.theme.CompactTokens
 import com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
@@ -129,6 +133,9 @@ import java.io.File
 fun ScannerScreen(
     scannerState: ScannerUiState,
     settings: BusinessSettings,
+    scannerDraftRestored: Boolean = false,
+    onDiscardRestoredDraft: () -> Unit = {},
+    onUpdatePendingAiReview: (AiScanPreview) -> Unit = {},
     onSelectScanEngine: (ScanEngine) -> Unit,
     onSelectTranslationMode: (TranslationMode) -> Unit,
     onImageCaptured: (Uri) -> Unit,
@@ -239,6 +246,9 @@ fun ScannerScreen(
         AiReviewEditDialog(
             preview = preview,
             currencySymbol = settings.currencySymbol,
+            draftRestored = scannerDraftRestored,
+            onDiscardRestoredDraft = onDiscardRestoredDraft,
+            onDraftChange = onUpdatePendingAiReview,
             onConfirmPaste = onConfirmAiReview,
             onDismiss = onDismissAiReview
         )
@@ -247,7 +257,7 @@ fun ScannerScreen(
     // Modal 3: Paste from Another AI Bottom Sheet
     if (scannerState.isAiPasteOpen) {
         AiPasteSheet(
-            title = "Paste from AI (ChatGPT / Gemini / Claude)",
+            title = "Paste From AI (ChatGPT / Gemini / Claude)",
             promptText = AiPrompts.getMemoPrompt(settings.translationMode),
             hint = "Paste AI output here (e.g. 5 | Mango | 150)...",
             liveStatus = { text ->
@@ -269,7 +279,9 @@ fun ScannerScreen(
             currentTranslationMode = settings.translationMode,
             onSelectTranslationMode = onSelectTranslationMode,
             pastedText = scannerState.aiPasteText,
-            onPastedTextChanged = onUpdateAiPasteText
+            onPastedTextChanged = onUpdateAiPasteText,
+            draftRestored = scannerDraftRestored && scannerState.pendingAiReview == null,
+            onDiscardDraft = onDiscardRestoredDraft
         )
     }
 
@@ -393,7 +405,7 @@ fun ScannerScreen(
             ) {
                 Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Paste AI text", style = MaterialTheme.typography.labelSmall)
+                Text("Paste AI Text", style = MaterialTheme.typography.labelSmall)
             }
 
             if (!isLargeScale) {
@@ -660,7 +672,7 @@ fun ScannerScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text("Use another AI")
+                            Text("Use Another AI")
                         }
                         OutlinedButton(
                             onClick = onOpenApiKeySetup,
@@ -697,7 +709,7 @@ fun ScannerScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text("Go to Review", maxLines = 1, softWrap = false)
+                            Text("Go To Review", maxLines = 1, softWrap = false)
                         }
                     }
                     Spacer(Modifier.height(4.dp))
@@ -727,11 +739,25 @@ private fun GeminiApiKeySetupDialog(
     onUseAnotherAi: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var apiKey by remember(initialApiKey) { mutableStateOf(initialApiKey) }
-    var model by remember(initialModel) {
-        mutableStateOf(initialModel.ifBlank { "gemini-3.5-flash" })
+    val baselineModel = remember(initialModel) { initialModel.ifBlank { "gemini-3.5-flash" } }
+    var apiKey by rememberSaveable(initialApiKey) { mutableStateOf(initialApiKey) }
+    var model by rememberSaveable(initialModel) { mutableStateOf(baselineModel) }
+    var showKey by rememberSaveable { mutableStateOf(false) }
+    var showDiscardConfirm by rememberSaveable { mutableStateOf(false) }
+
+    val isDirty = apiKey != initialApiKey || model != baselineModel
+    val requestDismiss = {
+        if (isDirty) showDiscardConfirm = true else onDismiss()
     }
-    var showKey by remember { mutableStateOf(false) }
+
+    DiscardChangesConfirmDialog(
+        visible = showDiscardConfirm,
+        onKeepEditing = { showDiscardConfirm = false },
+        onDiscard = {
+            showDiscardConfirm = false
+            onDismiss()
+        }
+    )
 
     val presetModels = remember(availableFlashModels) {
         (availableFlashModels + listOf("gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"))
@@ -740,7 +766,7 @@ private fun GeminiApiKeySetupDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -771,7 +797,7 @@ private fun GeminiApiKeySetupDialog(
                         IconButton(onClick = { showKey = !showKey }) {
                             Icon(
                                 imageVector = if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (showKey) "Hide key" else "Show key"
+                                contentDescription = if (showKey) "Hide Key" else "Show Key"
                             )
                         }
                     },
@@ -839,10 +865,10 @@ private fun GeminiApiKeySetupDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (hasPendingImage) {
                     TextButton(onClick = onUseAnotherAi) {
-                        Text("Use another AI")
+                        Text("Use Another AI")
                     }
                 }
-                TextButton(onClick = onDismiss) {
+                TextButton(onClick = requestDismiss) {
                     Text("Cancel")
                 }
             }
@@ -854,23 +880,58 @@ private fun GeminiApiKeySetupDialog(
 private fun AiReviewEditDialog(
     preview: AiScanPreview,
     currencySymbol: String,
+    draftRestored: Boolean = false,
+    onDiscardRestoredDraft: () -> Unit = {},
+    onDraftChange: (AiScanPreview) -> Unit = {},
     onConfirmPaste: (AiScanPreview) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var items by remember(preview) {
+    val dialogKey = remember(preview.modelUsed, preview.rawTranscription, preview.warnings) {
+        "${preview.modelUsed}|${preview.rawTranscription.hashCode()}|${preview.warnings.hashCode()}"
+    }
+    val aiItemsSaver = remember {
+        listSaver<List<AiExtractedItem>, String>(
+            save = { list ->
+                buildList(list.size * 5) {
+                    list.forEach {
+                        add(it.id)
+                        add(it.originalText)
+                        add(it.translatedName)
+                        add(it.quantity)
+                        add(it.rate)
+                    }
+                }
+            },
+            restore = { flat ->
+                flat.chunked(5).mapNotNull { chunk ->
+                    if (chunk.size == 5) {
+                        AiExtractedItem(
+                            id = chunk[0],
+                            originalText = chunk[1],
+                            translatedName = chunk[2],
+                            quantity = chunk[3],
+                            rate = chunk[4]
+                        )
+                    } else null
+                }
+            }
+        )
+    }
+
+    var items by rememberSaveable(dialogKey, stateSaver = aiItemsSaver) {
         mutableStateOf(
             preview.items.ifEmpty {
                 listOf(AiExtractedItem(translatedName = "", quantity = "1", rate = "0"))
             }
         )
     }
-    var customerName by remember(preview) { mutableStateOf(preview.customerName) }
-    var customerMobile by remember(preview) { mutableStateOf(preview.customerMobile) }
-    var customerAddress by remember(preview) { mutableStateOf(preview.customerAddress) }
-    var discount by remember(preview) { mutableStateOf(preview.discount) }
-    var paidAmount by remember(preview) { mutableStateOf(preview.paidAmount) }
-    var showRawText by remember { mutableStateOf(false) }
-    var showCustomerExtras by remember {
+    var customerName by rememberSaveable(dialogKey) { mutableStateOf(preview.customerName) }
+    var customerMobile by rememberSaveable(dialogKey) { mutableStateOf(preview.customerMobile) }
+    var customerAddress by rememberSaveable(dialogKey) { mutableStateOf(preview.customerAddress) }
+    var discount by rememberSaveable(dialogKey) { mutableStateOf(preview.discount) }
+    var paidAmount by rememberSaveable(dialogKey) { mutableStateOf(preview.paidAmount) }
+    var showRawText by rememberSaveable { mutableStateOf(false) }
+    var showCustomerExtras by rememberSaveable(dialogKey) {
         mutableStateOf(
             preview.customerName.isNotBlank() ||
                 preview.customerMobile.isNotBlank() ||
@@ -879,13 +940,47 @@ private fun AiReviewEditDialog(
                 preview.paidAmount.isNotBlank()
         )
     }
+    var hasEdits by rememberSaveable(dialogKey) { mutableStateOf(false) }
+    var showDiscardConfirm by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(items, customerName, customerMobile, customerAddress, discount, paidAmount) {
+        val updated = preview.copy(
+            customerName = customerName,
+            customerMobile = customerMobile,
+            customerAddress = customerAddress,
+            discount = discount,
+            paidAmount = paidAmount,
+            items = items
+        )
+        if (updated != preview) {
+            hasEdits = true
+            onDraftChange(updated)
+        }
+    }
+
+    val requestDismiss = {
+        if (hasEdits || draftRestored || items.any { it.translatedName.isNotBlank() }) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    DiscardChangesConfirmDialog(
+        visible = showDiscardConfirm,
+        onKeepEditing = { showDiscardConfirm = false },
+        onDiscard = {
+            showDiscardConfirm = false
+            onDismiss()
+        }
+    )
 
     val estimatedSubtotal = items.sumOf { item ->
         (item.quantity.toDoubleOrNull() ?: 0.0) * (item.rate.toDoubleOrNull() ?: 0.0)
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -924,7 +1019,7 @@ private fun AiReviewEditDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(onClick = onDismiss) {
+                        IconButton(onClick = requestDismiss) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                         }
                     }
@@ -938,6 +1033,11 @@ private fun AiReviewEditDialog(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    DraftRestoredChip(
+                        visible = draftRestored,
+                        onDiscard = onDiscardRestoredDraft
+                    )
+
                     if (preview.warnings.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -982,7 +1082,7 @@ private fun AiReviewEditDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Original Note Read by AI (Tap to compare)",
+                                        text = "Original Note Read By AI (Tap To Compare)",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = NurseryColors.BotanicalGreen
@@ -1209,7 +1309,7 @@ private fun AiReviewEditDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) {
+                    TextButton(onClick = requestDismiss) {
                         Text("Discard")
                     }
                     Button(
@@ -1229,7 +1329,7 @@ private fun AiReviewEditDialog(
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Paste into Bill", maxLines = 1, softWrap = false)
+                        Text("Paste Into Bill", maxLines = 1, softWrap = false)
                     }
                 }
             }

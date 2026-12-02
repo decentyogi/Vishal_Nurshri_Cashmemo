@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -112,7 +111,10 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -126,13 +128,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.vishalnursery.cashmemo.data.local.CustomerFormDraft
+import com.vishalnursery.cashmemo.data.local.DraftStore
+import com.vishalnursery.cashmemo.data.local.PlantRateFormDraft
+import com.vishalnursery.cashmemo.data.local.SettleDueDraft
 import com.vishalnursery.cashmemo.data.repository.PlantRateImportPolicy
+import com.vishalnursery.cashmemo.domain.model.AppearanceSettings
 import com.vishalnursery.cashmemo.domain.model.BusinessSettings
 import com.vishalnursery.cashmemo.domain.model.CashMemo
 import com.vishalnursery.cashmemo.domain.model.CustomerPayment
@@ -149,14 +157,20 @@ import com.vishalnursery.cashmemo.domain.util.ParsedRateRow
 import com.vishalnursery.cashmemo.domain.util.PaymentAllocator
 import com.vishalnursery.cashmemo.domain.util.PlantNameMatcher
 import com.vishalnursery.cashmemo.ui.components.AiPasteSheet
+import com.vishalnursery.cashmemo.ui.components.CollapsibleHeaderPanel
 import com.vishalnursery.cashmemo.ui.components.CompactCard
 import com.vishalnursery.cashmemo.ui.components.CompactChip
 import com.vishalnursery.cashmemo.ui.components.CompactSearchBar
 import com.vishalnursery.cashmemo.ui.components.CompactStickyHeaderContainer
 import com.vishalnursery.cashmemo.ui.components.CompactTabHeader
+import com.vishalnursery.cashmemo.ui.components.DiscardChangesConfirmDialog
+import com.vishalnursery.cashmemo.ui.components.DraftRestoredChip
+import com.vishalnursery.cashmemo.ui.components.OverscrollLazyColumn
+import com.vishalnursery.cashmemo.ui.components.PanelToggleButton
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeKpiRow
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
 import com.vishalnursery.cashmemo.ui.components.StatPillItem
+import com.vishalnursery.cashmemo.ui.theme.CashmemoTheme
 import com.vishalnursery.cashmemo.ui.theme.CompactTokens
 import com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
@@ -176,10 +190,18 @@ import java.util.Locale
 import java.util.TimeZone
 
 enum class PlantRateSortOrder(val label: String) {
-    A_TO_Z("Name (A to Z)"),
+    A_TO_Z("Name (A To Z)"),
     RECENTLY_UPDATED("Recently Updated"),
-    PRICE_LOW_HIGH("Price: Low to High"),
-    PRICE_HIGH_LOW("Price: High to Low")
+    PRICE_LOW_HIGH("Price: Low To High"),
+    PRICE_HIGH_LOW("Price: High To Low")
+}
+
+internal fun isCustomersFilterActive(searchQuery: String, filterMode: Int): Boolean {
+    return searchQuery.isNotBlank() || filterMode != 0
+}
+
+internal fun isPlantRatesCategoryActive(selectedCategory: String): Boolean {
+    return selectedCategory != "All"
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -191,6 +213,14 @@ fun CatalogLedgerScreen(
     plantRates: List<PlantRate>,
     settings: BusinessSettings,
     rateScan: RateScanUiState,
+    ledgerTab: Int = 0,
+    onLedgerTabChange: (Int) -> Unit = {},
+    selectedCustomerId: String? = null,
+    onSelectedCustomerIdChange: (String?) -> Unit = {},
+    draftStore: DraftStore? = null,
+    rateDraftRestored: Boolean = false,
+    onDiscardRestoredRateDraft: () -> Unit = {},
+    onUpdatePendingRateReviewDraft: (List<ParsedRateRow>, Set<String>?, String?) -> Unit = { _, _, _ -> },
     onSelectScanEngine: (ScanEngine) -> Unit,
     onSelectRateNameStyle: (RateNameStyle) -> Unit,
     onScanRateImage: (Uri) -> Unit,
@@ -221,17 +251,51 @@ fun CatalogLedgerScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val pagerState = rememberPagerState(initialPage = 0) { 2 }
+    val pagerState = rememberPagerState(initialPage = ledgerTab.coerceIn(0, 1)) { 2 }
 
-    // Dialog & Flow States
-    var showAddCustomerDialog by remember { mutableStateOf(false) }
-    var editingCustomer by remember { mutableStateOf<CustomerProfile?>(null) }
-    var selectedCustomerId by remember { mutableStateOf<String?>(null) }
-    var settleTarget by remember { mutableStateOf<CustomerProfile?>(null) }
+    LaunchedEffect(ledgerTab) {
+        val target = ledgerTab.coerceIn(0, 1)
+        if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(target)
+        }
+    }
+    LaunchedEffect(pagerState.settledPage) {
+        if (pagerState.settledPage != ledgerTab) {
+            onLedgerTabChange(pagerState.settledPage)
+        }
+    }
 
-    var plantRateDialogTarget by remember { mutableStateOf<PlantRate?>(null) }
-    var showPlantRateDialog by remember { mutableStateOf(false) }
-    var deletingPlantRate by remember { mutableStateOf<PlantRate?>(null) }
+    // Hoisted session-persisted header states (default collapsed per opening of Ledger screen)
+    var customersPanelExpanded by rememberSaveable { mutableStateOf(false) }
+    var customerSearchQuery by rememberSaveable { mutableStateOf("") }
+    var customerFilterMode by rememberSaveable { mutableStateOf(0) } // 0 = All, 1 = Due
+
+    var ratesPanelExpanded by rememberSaveable { mutableStateOf(false) }
+    var rateSearchQuery by rememberSaveable { mutableStateOf("") }
+    var rateSelectedCategory by rememberSaveable { mutableStateOf("All") }
+    var rateSortOrderName by rememberSaveable { mutableStateOf(PlantRateSortOrder.A_TO_Z.name) }
+    val rateSortOrder = PlantRateSortOrder.entries.firstOrNull { it.name == rateSortOrderName }
+        ?: PlantRateSortOrder.A_TO_Z
+
+    // Initial DraftStore reads for dialogs restored after process death
+    val initialCustDraft = remember(draftStore) { draftStore?.readCustomerForm() }
+    val initialRateDraft = remember(draftStore) { draftStore?.readPlantRateForm() }
+    val initialSettleDraft = remember(draftStore) { draftStore?.readSettleDue() }
+
+    // Dialog & Flow States (rememberSaveable + DraftStore)
+    var showCustomerFormDialog by rememberSaveable { mutableStateOf(initialCustDraft != null) }
+    var editingCustomerId by rememberSaveable { mutableStateOf(initialCustDraft?.editingCustomerId) }
+    var custDraftRestored by rememberSaveable { mutableStateOf(initialCustDraft != null) }
+
+    var settleTargetCustomerId by rememberSaveable { mutableStateOf(initialSettleDraft?.customerId) }
+    var settleDraftRestored by rememberSaveable { mutableStateOf(initialSettleDraft != null) }
+
+    var showPlantRateDialog by rememberSaveable { mutableStateOf(initialRateDraft != null) }
+    var editingPlantRateId by rememberSaveable { mutableStateOf(initialRateDraft?.editingRateId) }
+    var plantRateDraftRestored by rememberSaveable { mutableStateOf(initialRateDraft != null) }
+
+    var deletingPlantRateId by rememberSaveable { mutableStateOf<String?>(null) }
+    val deletingPlantRate = plantRates.firstOrNull { it.id == deletingPlantRateId }
 
     // File Import launcher (JSON / CSV)
     val fileImportLauncher = rememberLauncherForActivityResult(
@@ -296,65 +360,113 @@ fun CatalogLedgerScreen(
         }
     }
 
-    // Modal: Customer Dialogs
-    if (showAddCustomerDialog) {
+    // Modal: Customer Dialog (Add / Edit)
+    if (showCustomerFormDialog) {
+        val editingTarget = editingCustomerId?.let { id -> customers.firstOrNull { it.id == id } }
         CustomerFormDialog(
-            title = "Add Customer",
-            initial = null,
-            onDismiss = { showAddCustomerDialog = false },
-            onSave = {
-                onSaveCustomer(it)
-                showAddCustomerDialog = false
+            title = if (editingTarget != null || editingCustomerId != null) "Edit Customer" else "Add Customer",
+            initial = editingTarget,
+            restoredDraft = if (custDraftRestored) initialCustDraft else null,
+            onDraftChange = { name, phone, addr ->
+                draftStore?.scheduleSaveCustomerForm(
+                    CustomerFormDraft(
+                        editingCustomerId = editingCustomerId,
+                        name = name,
+                        mobile = phone,
+                        address = addr
+                    )
+                )
+            },
+            onDismiss = {
+                draftStore?.clearCustomerForm()
+                custDraftRestored = false
+                showCustomerFormDialog = false
+                editingCustomerId = null
+            },
+            onSave = { saved ->
+                onSaveCustomer(saved)
+                draftStore?.clearCustomerForm()
+                custDraftRestored = false
+                showCustomerFormDialog = false
+                editingCustomerId = null
             }
         )
     }
 
-    editingCustomer?.let { target ->
-        CustomerFormDialog(
-            title = "Edit Customer",
-            initial = target,
-            onDismiss = { editingCustomer = null },
-            onSave = { updated ->
-                onSaveCustomer(updated)
-                editingCustomer = null
+    settleTargetCustomerId?.let { targetId ->
+        val customer = customers.firstOrNull { it.id == targetId }
+        if (customer != null) {
+            val customerBills = remember(customer, memos) {
+                filterBillsForCustomer(customer, memos)
             }
-        )
-    }
-
-    settleTarget?.let { target ->
-        val customer = customers.firstOrNull { it.id == target.id } ?: target
-        val customerBills = remember(customer, memos) {
-            filterBillsForCustomer(customer, memos)
+            SettleDueDialog(
+                customer = customer,
+                customerBills = customerBills,
+                currencySymbol = settings.currencySymbol,
+                restoredDraft = if (settleDraftRestored && initialSettleDraft?.customerId == customer.id) initialSettleDraft else null,
+                onDraftChange = { amt, method, date, note, billIds ->
+                    draftStore?.scheduleSaveSettleDue(
+                        SettleDueDraft(
+                            customerId = customer.id,
+                            amountText = amt,
+                            method = method,
+                            date = date,
+                            note = note,
+                            selectedBillIds = billIds.toList()
+                        )
+                    )
+                },
+                onDismiss = {
+                    draftStore?.clearSettleDue()
+                    settleDraftRestored = false
+                    settleTargetCustomerId = null
+                },
+                onConfirm = { amount, method, date, note, selectedMemoIds ->
+                    onReceivePayment(customer.id, amount, method, date, note, selectedMemoIds)
+                    draftStore?.clearSettleDue()
+                    settleDraftRestored = false
+                    settleTargetCustomerId = null
+                }
+            )
         }
-        SettleDueDialog(
-            customer = customer,
-            customerBills = customerBills,
-            currencySymbol = settings.currencySymbol,
-            onDismiss = { settleTarget = null },
-            onConfirm = { amount, method, date, note, selectedMemoIds ->
-                onReceivePayment(customer.id, amount, method, date, note, selectedMemoIds)
-                settleTarget = null
-            }
-        )
     }
 
     // Modal: Plant Rate Dialog (Add / Edit)
     if (showPlantRateDialog) {
+        val editingRate = editingPlantRateId?.let { id -> plantRates.firstOrNull { it.id == id } }
         PlantRateDialog(
-            initial = plantRateDialogTarget,
+            initial = editingRate,
             allRates = plantRates,
             currencySymbol = settings.currencySymbol,
+            restoredDraft = if (plantRateDraftRestored) initialRateDraft else null,
+            onDraftChange = { n, c, r, w ->
+                draftStore?.scheduleSavePlantRateForm(
+                    PlantRateFormDraft(
+                        editingRateId = editingPlantRateId,
+                        name = n,
+                        category = c,
+                        retailPrice = r,
+                        wholesalePrice = w
+                    )
+                )
+            },
             onDismiss = {
+                draftStore?.clearPlantRateForm()
+                plantRateDraftRestored = false
                 showPlantRateDialog = false
-                plantRateDialogTarget = null
+                editingPlantRateId = null
             },
             onSave = { savedRate ->
                 onSavePlantRate(savedRate)
+                draftStore?.clearPlantRateForm()
+                plantRateDraftRestored = false
                 showPlantRateDialog = false
-                plantRateDialogTarget = null
+                editingPlantRateId = null
             },
             onDelete = { target ->
-                deletingPlantRate = target
+                draftStore?.clearPlantRateForm()
+                plantRateDraftRestored = false
+                deletingPlantRateId = target.id
             }
         )
     }
@@ -362,14 +474,14 @@ fun CatalogLedgerScreen(
     // Modal: Delete confirmation with Undo
     deletingPlantRate?.let { rate ->
         AlertDialog(
-            onDismissRequest = { deletingPlantRate = null },
+            onDismissRequest = { deletingPlantRateId = null },
             title = { Text("Delete Plant Rate") },
             text = { Text("Are you sure you want to remove '${rate.name}' from your saved plant rates?") },
             confirmButton = {
                 Button(
                     onClick = {
                         onDeletePlantRate(rate.id)
-                        deletingPlantRate = null
+                        deletingPlantRateId = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.DueRed)
                 ) {
@@ -377,7 +489,7 @@ fun CatalogLedgerScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deletingPlantRate = null }) {
+                TextButton(onClick = { deletingPlantRateId = null }) {
                     Text("Cancel")
                 }
             }
@@ -392,6 +504,9 @@ fun CatalogLedgerScreen(
             imageUri = rateScan.imageUri,
             existingRates = plantRates,
             currencySymbol = settings.currencySymbol,
+            draftRestored = rateDraftRestored,
+            onDiscardRestoredDraft = onDiscardRestoredRateDraft,
+            onDraftChange = onUpdatePendingRateReviewDraft,
             onDismiss = onDismissRateReview,
             onApply = onConfirmRateImport
         )
@@ -400,7 +515,7 @@ fun CatalogLedgerScreen(
     // Modal: AI Paste Sheet for Rate List (Part 6)
     if (rateScan.isPasteOpen) {
         AiPasteSheet(
-            title = "Rate list from another AI",
+            title = "Rate List From Another AI",
             promptText = AiPrompts.getRateListPrompt(settings.rateNameStyle),
             hint = "Paste the AI's reply here",
             liveStatus = { text ->
@@ -423,14 +538,16 @@ fun CatalogLedgerScreen(
             },
             currentTranslationMode = settings.translationMode,
             onSelectTranslationMode = {},
-            chipsCaption = "Plant names:",
+            chipsCaption = "Plant Names",
             chipLabels = RateNameStyle.entries.map { it.label },
             selectedChipIndex = RateNameStyle.entries.indexOf(settings.rateNameStyle),
             onSelectChip = { onSelectRateNameStyle(RateNameStyle.entries[it]) },
             readyCheck = { AiTextParser.parseRateList(it).isNotEmpty() },
-            submitLabel = "Review rates",
+            submitLabel = "Review Rates",
             pastedText = rateScan.pasteText,
-            onPastedTextChanged = onUpdateRatePasteText
+            onPastedTextChanged = onUpdateRatePasteText,
+            draftRestored = rateDraftRestored && rateScan.pendingRows == null,
+            onDiscardDraft = onDiscardRestoredRateDraft
         )
     }
 
@@ -449,17 +566,24 @@ fun CatalogLedgerScreen(
                 bills = customerBills,
                 payments = customerPayments,
                 currencySymbol = settings.currencySymbol,
-                onDismiss = { selectedCustomerId = null },
-                onEditCustomer = { editingCustomer = customer },
-                onSettleDue = { settleTarget = customer },
+                onDismiss = { onSelectedCustomerIdChange(null) },
+                onEditCustomer = {
+                    editingCustomerId = customer.id
+                    custDraftRestored = false
+                    showCustomerFormDialog = true
+                },
+                onSettleDue = {
+                    settleDraftRestored = false
+                    settleTargetCustomerId = customer.id
+                },
                 onDeletePayment = onDeletePayment,
                 onRecalculateCustomer = { onRecalculateCustomer(customer.id) },
                 onCreateNewBill = {
-                    selectedCustomerId = null
+                    onSelectedCustomerIdChange(null)
                     onCreateBillForCustomer(customer)
                 },
                 onEditBill = { bill ->
-                    selectedCustomerId = null
+                    onSelectedCustomerIdChange(null)
                     onEditMemo(bill)
                 },
                 onPrintBill = onPrintMemo,
@@ -495,26 +619,49 @@ fun CatalogLedgerScreen(
                 0 -> CustomersTabPage(
                     customers = customers,
                     settings = settings,
-                    onAddCustomer = { showAddCustomerDialog = true },
-                    onOpenProfile = { selectedCustomerId = it.id },
-                    onSettle = { settleTarget = it },
+                    searchQuery = customerSearchQuery,
+                    onSearchQueryChange = { customerSearchQuery = it },
+                    filterMode = customerFilterMode,
+                    onFilterModeChange = { customerFilterMode = it },
+                    panelExpanded = customersPanelExpanded,
+                    onTogglePanel = { customersPanelExpanded = !customersPanelExpanded },
+                    onAddCustomer = {
+                        editingCustomerId = null
+                        custDraftRestored = false
+                        showCustomerFormDialog = true
+                    },
+                    onOpenProfile = { onSelectedCustomerIdChange(it.id) },
+                    onSettle = {
+                        settleDraftRestored = false
+                        settleTargetCustomerId = it.id
+                    },
                     onDelete = { onDeleteCustomer(it.id) }
                 )
                 1 -> PlantRatesTabPage(
                     plantRates = plantRates,
                     settings = settings,
                     rateScan = rateScan,
+                    searchQuery = rateSearchQuery,
+                    onSearchQueryChange = { rateSearchQuery = it },
+                    selectedCategory = rateSelectedCategory,
+                    onSelectedCategoryChange = { rateSelectedCategory = it },
+                    sortOrder = rateSortOrder,
+                    onSortOrderChange = { rateSortOrderName = it.name },
+                    panelExpanded = ratesPanelExpanded,
+                    onTogglePanel = { ratesPanelExpanded = !ratesPanelExpanded },
                     onSelectScanEngine = onSelectScanEngine,
                     onSelectRateNameStyle = onSelectRateNameStyle,
                     onOpenRatePaste = onOpenRatePaste,
                     onClearRateScanError = onClearRateScanError,
                     onOpenSettings = onOpenSettings,
                     onAddPlant = {
-                        plantRateDialogTarget = null
+                        editingPlantRateId = null
+                        plantRateDraftRestored = false
                         showPlantRateDialog = true
                     },
                     onEditPlant = { rate ->
-                        plantRateDialogTarget = rate
+                        editingPlantRateId = rate.id
+                        plantRateDraftRestored = false
                         showPlantRateDialog = true
                     },
                     onTakePhoto = { launchCamera() },
@@ -534,14 +681,17 @@ fun CatalogLedgerScreen(
 private fun CustomersTabPage(
     customers: List<CustomerProfile>,
     settings: BusinessSettings,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    filterMode: Int,
+    onFilterModeChange: (Int) -> Unit,
+    panelExpanded: Boolean,
+    onTogglePanel: () -> Unit,
     onAddCustomer: () -> Unit,
     onOpenProfile: (CustomerProfile) -> Unit,
     onSettle: (CustomerProfile) -> Unit,
     onDelete: (CustomerProfile) -> Unit
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var filterMode by remember { mutableStateOf(0) } // 0 = All, 1 = Due
-
     val dueCount = remember(customers) { customers.count { it.outstandingBalance > 0.009 } }
     val totalBilled = remember(customers) { customers.sumOf { it.totalPurchased } }
     val totalDue = remember(customers) { customers.sumOf { it.outstandingBalance } }
@@ -558,113 +708,176 @@ private fun CustomersTabPage(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            horizontal = CompactTokens.ListHorizontalPadding,
-            vertical = CompactTokens.ListVerticalPadding
-        ),
-        verticalArrangement = Arrangement.spacedBy(CompactTokens.ListItemSpacing)
+    Column(modifier = Modifier.fillMaxSize()) {
+        CustomersStickyHeader(
+            customerCount = customers.size,
+            dueCount = dueCount,
+            totalBilled = totalBilled,
+            totalDue = totalDue,
+            currencySymbol = settings.currencySymbol,
+            searchQuery = searchQuery,
+            onSearchQueryChange = onSearchQueryChange,
+            filterMode = filterMode,
+            onFilterModeChange = onFilterModeChange,
+            panelExpanded = panelExpanded,
+            onTogglePanel = onTogglePanel,
+            onAddCustomer = onAddCustomer
+        )
+
+        OverscrollLazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(
+                horizontal = CompactTokens.ListHorizontalPadding,
+                vertical = CompactTokens.ListVerticalPadding
+            ),
+            verticalArrangement = Arrangement.spacedBy(CompactTokens.ListItemSpacing)
+        ) {
+            if (filteredCustomers.isEmpty()) {
+                item(key = "customers_empty") {
+                    Box(
+                        modifier = Modifier.fillParentMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        EmptyLedgerNotice(
+                            if (customers.isEmpty()) {
+                                "No customer records yet. Saved cash memos automatically sync here."
+                            } else {
+                                "No customers match your filter."
+                            }
+                        )
+                    }
+                }
+            } else {
+                items(filteredCustomers, key = { it.id }) { customer ->
+                    CustomerCard(
+                        customer = customer,
+                        currencySymbol = settings.currencySymbol,
+                        onOpenProfile = { onOpenProfile(customer) },
+                        onSettle = { onSettle(customer) },
+                        onDelete = { onDelete(customer) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CustomersStickyHeader(
+    customerCount: Int,
+    dueCount: Int,
+    totalBilled: Double,
+    totalDue: Double,
+    currencySymbol: String,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    filterMode: Int,
+    onFilterModeChange: (Int) -> Unit,
+    panelExpanded: Boolean,
+    onTogglePanel: () -> Unit,
+    onAddCustomer: () -> Unit
+) {
+    Surface(
+        color = NurseryColors.PaperSurface,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        item(key = "customers_controls") {
-            Surface(
-                color = NurseryColors.PaperSurface,
-                shape = RoundedCornerShape(CompactTokens.CardCornerRadius),
-                border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
-                modifier = Modifier.fillMaxWidth()
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = CompactTokens.ListHorizontalPadding, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     ScaleSafeKpiRow(
+                        modifier = Modifier.weight(1f),
                         items = listOf(
                             StatPillItem(
-                                label = "Customers (${customers.size})",
+                                label = "Customers ($customerCount)",
                                 value = "$dueCount Due",
                                 accentColor = NurseryColors.Maroon,
                                 backgroundColor = NurseryColors.MaroonLight
                             ),
                             StatPillItem(
                                 label = "Billed",
-                                value = IndianCurrencyFormatter.formatInr(totalBilled, settings.currencySymbol),
+                                value = IndianCurrencyFormatter.formatInr(totalBilled, currencySymbol),
                                 accentColor = NurseryColors.BotanicalGreen,
                                 backgroundColor = NurseryColors.BotanicalGreenLight
                             ),
                             StatPillItem(
                                 label = "Balance Due",
-                                value = IndianCurrencyFormatter.formatInr(totalDue, settings.currencySymbol),
+                                value = IndianCurrencyFormatter.formatInr(totalDue, currencySymbol),
                                 accentColor = NurseryColors.DueRed,
                                 backgroundColor = NurseryColors.DueRedContainer
                             )
                         )
                     )
 
-                    CompactSearchBar(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
-                        placeholder = "Search customer, phone or village..."
-                    )
-
-                    ScaleSafeSplitRow(
-                        leading = {
-                            FlowRow(
-                                modifier = Modifier.weight(1f, fill = false),
-                                horizontalArrangement = Arrangement.spacedBy(CompactTokens.ChipGap),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                CompactChip(
-                                    label = "All (${customers.size})",
-                                    selected = filterMode == 0,
-                                    onClick = { filterMode = 0 }
-                                )
-                                CompactChip(
-                                    label = "Due ($dueCount)",
-                                    selected = filterMode == 1,
-                                    onClick = { filterMode = 1 }
-                                )
-                            }
-                        },
-                        trailing = {
-                            Button(
-                                onClick = onAddCustomer,
-                                colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
-                                shape = RoundedCornerShape(20.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.heightIn(min = 36.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Add Customer", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            }
-                        }
+                    PanelToggleButton(
+                        expanded = panelExpanded,
+                        onClick = onTogglePanel,
+                        hasActiveFilter = isCustomersFilterActive(searchQuery, filterMode),
+                        expandContentDescription = "Show Customer Filters",
+                        collapseContentDescription = "Hide Customer Filters"
                     )
                 }
-            }
-        }
 
-        if (filteredCustomers.isEmpty()) {
-            item(key = "customers_empty") {
-                EmptyLedgerNotice(
-                    if (customers.isEmpty()) {
-                        "No customer records yet. Saved cash memos automatically sync here."
-                    } else {
-                        "No customers match your filter."
+                CollapsibleHeaderPanel(visible = panelExpanded) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CompactSearchBar(
+                            query = searchQuery,
+                            onQueryChange = onSearchQueryChange,
+                            placeholder = "Search customer, phone or village..."
+                        )
+
+                        ScaleSafeSplitRow(
+                            leading = {
+                                FlowRow(
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    horizontalArrangement = Arrangement.spacedBy(CompactTokens.ChipGap),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    CompactChip(
+                                        label = "All ($customerCount)",
+                                        selected = filterMode == 0,
+                                        onClick = { onFilterModeChange(0) }
+                                    )
+                                    CompactChip(
+                                        label = "Due ($dueCount)",
+                                        selected = filterMode == 1,
+                                        onClick = { onFilterModeChange(1) }
+                                    )
+                                }
+                            },
+                            trailing = {
+                                Button(
+                                    onClick = onAddCustomer,
+                                    colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
+                                    shape = RoundedCornerShape(20.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 36.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Add Customer", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        )
                     }
-                )
+                }
             }
-        } else {
-            items(filteredCustomers, key = { it.id }) { customer ->
-                CustomerCard(
-                    customer = customer,
-                    currencySymbol = settings.currencySymbol,
-                    onOpenProfile = { onOpenProfile(customer) },
-                    onSettle = { onSettle(customer) },
-                    onDelete = { onDelete(customer) }
-                )
-            }
+            HorizontalDivider(color = NurseryColors.OutlineSoft)
         }
     }
 }
@@ -675,6 +888,14 @@ private fun PlantRatesTabPage(
     plantRates: List<PlantRate>,
     settings: BusinessSettings,
     rateScan: RateScanUiState,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    selectedCategory: String,
+    onSelectedCategoryChange: (String) -> Unit,
+    sortOrder: PlantRateSortOrder,
+    onSortOrderChange: (PlantRateSortOrder) -> Unit,
+    panelExpanded: Boolean,
+    onTogglePanel: () -> Unit,
     onSelectScanEngine: (ScanEngine) -> Unit,
     onSelectRateNameStyle: (RateNameStyle) -> Unit,
     onOpenRatePaste: (String?) -> Unit,
@@ -688,11 +909,6 @@ private fun PlantRatesTabPage(
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf("All") }
-    var sortOrder by remember { mutableStateOf(PlantRateSortOrder.A_TO_Z) }
-    var showSortMenu by remember { mutableStateOf(false) }
-
     val distinctCategories = remember(plantRates) {
         listOf("All") + plantRates.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted()
     }
@@ -715,268 +931,367 @@ private fun PlantRatesTabPage(
 
     val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(CompactTokens.ListItemSpacing)
-    ) {
-        // 1. Compact Action Row
-        item {
-            FlowRow(
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Non-scrolling Top Controls: Search + Sort + PanelToggleButton -> Collapsible Panel -> Count + Divider
+        PlantRatesStickyHeader(
+            totalPlantCount = plantRates.size,
+            filteredPlantCount = filteredRates.size,
+            distinctCategories = distinctCategories,
+            selectedCategory = selectedCategory,
+            onSelectedCategoryChange = onSelectedCategoryChange,
+            searchQuery = searchQuery,
+            onSearchQueryChange = onSearchQueryChange,
+            sortOrder = sortOrder,
+            onSortOrderChange = onSortOrderChange,
+            panelExpanded = panelExpanded,
+            onTogglePanel = onTogglePanel,
+            scanEngine = settings.scanEngine,
+            onSelectScanEngine = onSelectScanEngine,
+            rateNameStyle = settings.rateNameStyle,
+            onSelectRateNameStyle = onSelectRateNameStyle,
+            onOpenRatePaste = { onOpenRatePaste(null) },
+            onAddPlant = onAddPlant,
+            onTakePhoto = onTakePhoto,
+            onChooseGallery = onChooseGallery,
+            onImportFile = onImportFile,
+            onExportCsv = onExportCsv,
+            onExportJson = onExportJson
+        )
+
+        // Live scanning progress / error banner (always visible when active)
+        if (rateScan.isScanning) {
+            Surface(
+                color = NurseryColors.GreenSoft,
+                shape = RoundedCornerShape(CompactTokens.CardCornerRadius),
+                border = BorderStroke(1.dp, NurseryColors.BotanicalGreen),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = CompactTokens.ListHorizontalPadding, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = CompactTokens.ListHorizontalPadding, vertical = 4.dp)
             ) {
-                Button(
-                    onClick = onAddPlant,
-                    colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f, fill = true)
-                        .defaultMinSize(minWidth = 110.dp)
-                        .heightIn(min = 38.dp)
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Add Plant", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                }
-
-                var scanMenuOpen by remember { mutableStateOf(false) }
-                Box(
-                    modifier = Modifier
-                        .weight(1f, fill = true)
-                        .defaultMinSize(minWidth = 110.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { scanMenuOpen = true },
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 38.dp)
-                    ) {
-                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Scan list", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    }
-                    DropdownMenu(
-                        expanded = scanMenuOpen,
-                        onDismissRequest = { scanMenuOpen = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Take photo") },
-                            leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null) },
-                            onClick = {
-                                scanMenuOpen = false
-                                onTakePhoto()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Choose from gallery") },
-                            leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
-                            onClick = {
-                                scanMenuOpen = false
-                                onChooseGallery()
-                            }
-                        )
-                    }
-                }
-
-                var fileMenuOpen by remember { mutableStateOf(false) }
-                Box {
-                    IconButton(
-                        onClick = { fileMenuOpen = true },
-                        modifier = Modifier.size(if (isLargeScale) 44.dp else 38.dp)
-                    ) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "More actions", tint = NurseryColors.DarkInk)
-                    }
-                    DropdownMenu(
-                        expanded = fileMenuOpen,
-                        onDismissRequest = { fileMenuOpen = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Import from file (JSON / CSV)") },
-                            leadingIcon = { Icon(Icons.Default.FileUpload, contentDescription = null) },
-                            onClick = {
-                                fileMenuOpen = false
-                                onImportFile()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Export CSV (Excel)") },
-                            leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null) },
-                            onClick = {
-                                fileMenuOpen = false
-                                onExportCsv()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Export JSON") },
-                            leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null) },
-                            onClick = {
-                                fileMenuOpen = false
-                                onExportJson()
-                            }
-                        )
-                    }
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(
+                        text = "Gemini is reading your rate list...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NurseryColors.DarkInk
+                    )
                 }
             }
-        }
-
-        // 2. Engine Strip
-        item {
-            RateEngineStrip(
-                scanEngine = settings.scanEngine,
-                onSelectScanEngine = onSelectScanEngine,
-                onOpenRatePaste = { onOpenRatePaste(null) },
-                currentStyle = settings.rateNameStyle,
-                onSelectStyle = onSelectRateNameStyle
-            )
-        }
-
-        // 3. Animated Status Card
-        item {
-            if (rateScan.isScanning) {
-                Surface(
-                    color = NurseryColors.GreenSoft,
-                    shape = RoundedCornerShape(CompactTokens.CardCornerRadius),
-                    border = BorderStroke(1.dp, NurseryColors.BotanicalGreen),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = CompactTokens.ListHorizontalPadding, vertical = 2.dp)
+        } else if (rateScan.errorMessage != null) {
+            Surface(
+                color = NurseryColors.WarningSoft,
+                shape = RoundedCornerShape(CompactTokens.CardCornerRadius),
+                border = BorderStroke(1.dp, NurseryColors.WarningHeader),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = CompactTokens.ListHorizontalPadding, vertical = 4.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = NurseryColors.WarningHeader, modifier = Modifier.size(18.dp))
                         Text(
-                            text = "Gemini is reading your rate list...",
+                            text = rateScan.errorMessage,
                             style = MaterialTheme.typography.bodySmall,
-                            color = NurseryColors.DarkInk
+                            color = NurseryColors.DarkInk,
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                }
-            } else if (rateScan.errorMessage != null) {
-                Surface(
-                    color = NurseryColors.WarningSoft,
-                    shape = RoundedCornerShape(CompactTokens.CardCornerRadius),
-                    border = BorderStroke(1.dp, NurseryColors.WarningHeader),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = CompactTokens.ListHorizontalPadding, vertical = 2.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Button(
+                            onClick = { onOpenRatePaste(rateScan.imageUri) },
+                            colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.heightIn(min = 36.dp)
                         ) {
-                            Icon(Icons.Default.Warning, contentDescription = null, tint = NurseryColors.WarningHeader, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = rateScan.errorMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NurseryColors.DarkInk,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Text("Use Another AI", style = MaterialTheme.typography.labelMedium)
                         }
 
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        if (rateScan.errorMessage.contains("Settings", ignoreCase = true) ||
+                            rateScan.errorMessage.contains("API key", ignoreCase = true)
                         ) {
-                            Button(
-                                onClick = { onOpenRatePaste(rateScan.imageUri) },
-                                colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
+                            OutlinedButton(
+                                onClick = onOpenSettings,
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.heightIn(min = 36.dp)
                             ) {
-                                Text("Use another AI", style = MaterialTheme.typography.labelMedium)
+                                Text("Open Settings", style = MaterialTheme.typography.labelMedium)
                             }
+                        }
 
-                            if (rateScan.errorMessage.contains("Settings", ignoreCase = true) ||
-                                rateScan.errorMessage.contains("API key", ignoreCase = true)
-                            ) {
-                                OutlinedButton(
-                                    onClick = onOpenSettings,
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.heightIn(min = 36.dp)
-                                ) {
-                                    Text("Open Settings", style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-
-                            TextButton(
-                                onClick = onClearRateScanError,
-                                modifier = Modifier.heightIn(min = 36.dp)
-                            ) {
-                                Text("Dismiss", color = NurseryColors.MutedInk, style = MaterialTheme.typography.labelMedium)
-                            }
+                        TextButton(
+                            onClick = onClearRateScanError,
+                            modifier = Modifier.heightIn(min = 36.dp)
+                        ) {
+                            Text("Dismiss", color = NurseryColors.MutedInk, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
             }
         }
 
-        // 4. Sticky Header: Compact Search + Sort + Category Chips + Count Line
-        stickyHeader {
-            Surface(
-                color = NurseryColors.PaperSurface,
-                modifier = Modifier.fillMaxWidth()
+        // Scrolling Plant Rates List
+        OverscrollLazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(CompactTokens.ListItemSpacing)
+        ) {
+            if (filteredRates.isEmpty()) {
+                item(key = "rates_empty") {
+                    Box(
+                        modifier = Modifier.fillParentMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (plantRates.isEmpty()) {
+                            EmptyRateListState(
+                                onScan = onTakePhoto,
+                                onPaste = { onOpenRatePaste(null) },
+                                onImport = onImportFile,
+                                onAdd = onAddPlant
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(32.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("No plants match '$searchQuery'.", style = MaterialTheme.typography.bodyMedium, color = NurseryColors.MutedInk)
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(filteredRates, key = { it.id }) { rate ->
+                    PlantRateCard(
+                        rate = rate,
+                        currencySymbol = settings.currencySymbol,
+                        onEdit = { onEditPlant(rate) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PlantRatesStickyHeader(
+    totalPlantCount: Int,
+    filteredPlantCount: Int,
+    distinctCategories: List<String>,
+    selectedCategory: String,
+    onSelectedCategoryChange: (String) -> Unit,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    sortOrder: PlantRateSortOrder,
+    onSortOrderChange: (PlantRateSortOrder) -> Unit,
+    panelExpanded: Boolean,
+    onTogglePanel: () -> Unit,
+    scanEngine: ScanEngine,
+    onSelectScanEngine: (ScanEngine) -> Unit,
+    rateNameStyle: RateNameStyle,
+    onSelectRateNameStyle: (RateNameStyle) -> Unit,
+    onOpenRatePaste: () -> Unit,
+    onAddPlant: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onChooseGallery: () -> Unit,
+    onImportFile: () -> Unit,
+    onExportCsv: () -> Unit,
+    onExportJson: () -> Unit
+) {
+    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+    var showSortMenu by remember { mutableStateOf(false) }
+
+    Surface(
+        color = NurseryColors.PaperSurface,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Row 1: Search Bar + Sort Button + PanelToggleButton
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = CompactTokens.SearchOuterHorizontalPadding,
+                        vertical = CompactTokens.SearchOuterVerticalPadding
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                CompactSearchBar(
+                    query = searchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    placeholder = "Search plants...",
+                    modifier = Modifier.weight(1f)
+                )
+
+                Box {
+                    OutlinedButton(
+                        onClick = { showSortMenu = true },
+                        shape = RoundedCornerShape(CompactTokens.SearchCornerRadius),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.heightIn(min = CompactTokens.SearchMinHeight)
+                    ) {
+                        Icon(Icons.Default.Sort, contentDescription = "Sort")
+                    }
+                    DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                        PlantRateSortOrder.entries.forEach { order ->
+                            DropdownMenuItem(
+                                text = { Text(order.label) },
+                                trailingIcon = {
+                                    if (sortOrder == order) Icon(Icons.Default.Check, contentDescription = null)
+                                },
+                                onClick = {
+                                    onSortOrderChange(order)
+                                    showSortMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                PanelToggleButton(
+                    expanded = panelExpanded,
+                    onClick = onTogglePanel,
+                    hasActiveFilter = isPlantRatesCategoryActive(selectedCategory),
+                    expandContentDescription = "Show Plant Rate Tools",
+                    collapseContentDescription = "Hide Plant Rate Tools"
+                )
+            }
+
+            // Collapsible Panel: Add Plant, Scan List, Overflow Menu, Engine/Paste/Translate/Style Strip + Categories
+            CollapsibleHeaderPanel(visible = panelExpanded) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(
-                                horizontal = CompactTokens.SearchOuterHorizontalPadding,
-                                vertical = CompactTokens.SearchOuterVerticalPadding
-                            ),
+                            .padding(horizontal = CompactTokens.ListHorizontalPadding, vertical = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        CompactSearchBar(
-                            query = searchQuery,
-                            onQueryChange = { searchQuery = it },
-                            placeholder = "Search plants...",
-                            modifier = Modifier.weight(1f)
-                        )
+                        Button(
+                            onClick = onAddPlant,
+                            colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
+                            shape = RoundedCornerShape(20.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f, fill = true)
+                                .defaultMinSize(minWidth = 110.dp)
+                                .heightIn(min = 38.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add Plant", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
 
-                        Box {
+                        var scanMenuOpen by remember { mutableStateOf(false) }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f, fill = true)
+                                .defaultMinSize(minWidth = 110.dp)
+                        ) {
                             OutlinedButton(
-                                onClick = { showSortMenu = true },
-                                shape = RoundedCornerShape(CompactTokens.SearchCornerRadius),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                modifier = Modifier.heightIn(min = CompactTokens.SearchMinHeight)
+                                onClick = { scanMenuOpen = true },
+                                shape = RoundedCornerShape(20.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 38.dp)
                             ) {
-                                Icon(Icons.Default.Sort, contentDescription = "Sort")
+                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Scan List", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                             }
-                            DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                                PlantRateSortOrder.entries.forEach { order ->
-                                    DropdownMenuItem(
-                                        text = { Text(order.label) },
-                                        trailingIcon = {
-                                            if (sortOrder == order) Icon(Icons.Default.Check, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            sortOrder = order
-                                            showSortMenu = false
-                                        }
-                                    )
-                                }
+                            DropdownMenu(
+                                expanded = scanMenuOpen,
+                                onDismissRequest = { scanMenuOpen = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Take Photo") },
+                                    leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null) },
+                                    onClick = {
+                                        scanMenuOpen = false
+                                        onTakePhoto()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Choose From Gallery") },
+                                    leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
+                                    onClick = {
+                                        scanMenuOpen = false
+                                        onChooseGallery()
+                                    }
+                                )
+                            }
+                        }
+
+                        var fileMenuOpen by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(
+                                onClick = { fileMenuOpen = true },
+                                modifier = Modifier.size(if (isLargeScale) 44.dp else 38.dp)
+                            ) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More Actions", tint = NurseryColors.DarkInk)
+                            }
+                            DropdownMenu(
+                                expanded = fileMenuOpen,
+                                onDismissRequest = { fileMenuOpen = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Import From File (JSON / CSV)") },
+                                    leadingIcon = { Icon(Icons.Default.FileUpload, contentDescription = null) },
+                                    onClick = {
+                                        fileMenuOpen = false
+                                        onImportFile()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export CSV (Excel)") },
+                                    leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null) },
+                                    onClick = {
+                                        fileMenuOpen = false
+                                        onExportCsv()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export JSON") },
+                                    leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null) },
+                                    onClick = {
+                                        fileMenuOpen = false
+                                        onExportJson()
+                                    }
+                                )
                             }
                         }
                     }
+
+                    RateEngineStrip(
+                        scanEngine = scanEngine,
+                        onSelectScanEngine = onSelectScanEngine,
+                        onOpenRatePaste = onOpenRatePaste,
+                        currentStyle = rateNameStyle,
+                        onSelectStyle = onSelectRateNameStyle
+                    )
 
                     if (distinctCategories.size > 2) {
                         val chipModifier = Modifier
@@ -992,7 +1307,7 @@ private fun PlantRatesTabPage(
                                     CompactChip(
                                         label = category,
                                         selected = selectedCategory == category,
-                                        onClick = { selectedCategory = category },
+                                        onClick = { onSelectedCategoryChange(category) },
                                         selectedContainerColor = NurseryColors.GreenSoft,
                                         selectedLabelColor = NurseryColors.GreenHeader
                                     )
@@ -1007,7 +1322,7 @@ private fun PlantRatesTabPage(
                                     CompactChip(
                                         label = category,
                                         selected = selectedCategory == category,
-                                        onClick = { selectedCategory = category },
+                                        onClick = { onSelectedCategoryChange(category) },
                                         selectedContainerColor = NurseryColors.GreenSoft,
                                         selectedLabelColor = NurseryColors.GreenHeader
                                     )
@@ -1015,49 +1330,21 @@ private fun PlantRatesTabPage(
                             }
                         }
                     }
-
-                    if (plantRates.isNotEmpty()) {
-                        Text(
-                            text = "${filteredRates.size} plants",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = NurseryColors.MutedInk,
-                            modifier = Modifier.padding(horizontal = CompactTokens.SearchOuterHorizontalPadding)
-                        )
-                    }
-                    HorizontalDivider(color = NurseryColors.OutlineSoft)
                 }
             }
-        }
 
-        // 5. Plant Rate Cards or Empty State
-        if (filteredRates.isEmpty()) {
-            item {
-                if (plantRates.isEmpty()) {
-                    EmptyRateListState(
-                        onScan = onTakePhoto,
-                        onPaste = { onOpenRatePaste(null) },
-                        onImport = onImportFile,
-                        onAdd = onAddPlant
+            if (totalPlantCount > 0) {
+                Text(
+                    text = if (filteredPlantCount == 1) "1 Plant" else "$filteredPlantCount Plants",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NurseryColors.MutedInk,
+                    modifier = Modifier.padding(
+                        horizontal = CompactTokens.SearchOuterHorizontalPadding,
+                        vertical = 4.dp
                     )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("No plants match '$searchQuery'.", style = MaterialTheme.typography.bodyMedium, color = NurseryColors.MutedInk)
-                    }
-                }
-            }
-        } else {
-            items(filteredRates, key = { it.id }) { rate ->
-                PlantRateCard(
-                    rate = rate,
-                    currencySymbol = settings.currencySymbol,
-                    onEdit = { onEditPlant(rate) }
                 )
             }
+            HorizontalDivider(color = NurseryColors.OutlineSoft)
         }
     }
 }
@@ -1109,7 +1396,7 @@ private fun RateEngineStrip(
             }
         }
 
-        // Outlined pill: Paste AI text
+        // Outlined pill: Paste AI Text
         OutlinedButton(
             onClick = onOpenRatePaste,
             shape = RoundedCornerShape(20.dp),
@@ -1118,7 +1405,7 @@ private fun RateEngineStrip(
         ) {
             Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Paste AI text", style = MaterialTheme.typography.labelSmall)
+            Text("Paste AI Text", style = MaterialTheme.typography.labelSmall)
         }
 
         Icon(
@@ -1196,25 +1483,25 @@ private fun EmptyRateListState(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             EmptyOptionRow(
                 icon = Icons.Default.CameraAlt,
-                title = "Scan a rate list",
+                title = "Scan A Rate List",
                 subtitle = "Take a photo or choose from gallery",
                 onClick = onScan
             )
             EmptyOptionRow(
                 icon = Icons.Default.ContentPaste,
-                title = "Paste AI text",
+                title = "Paste AI Text",
                 subtitle = "Paste rates from ChatGPT, Gemini, or Claude",
                 onClick = onPaste
             )
             EmptyOptionRow(
                 icon = Icons.Default.FileUpload,
-                title = "Import a file",
+                title = "Import A File",
                 subtitle = "Load prices from JSON or CSV",
                 onClick = onImport
             )
             EmptyOptionRow(
                 icon = Icons.Default.Add,
-                title = "Add manually",
+                title = "Add Manually",
                 subtitle = "Type plant name, wholesale and retail price",
                 onClick = onAdd
             )
@@ -1359,18 +1646,58 @@ private fun PlantRateDialog(
     initial: PlantRate?,
     allRates: List<PlantRate>,
     currencySymbol: String,
+    restoredDraft: PlantRateFormDraft? = null,
+    onDraftChange: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     onDismiss: () -> Unit,
     onSave: (PlantRate) -> Unit,
     onDelete: (PlantRate) -> Unit
 ) {
-    var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
-    var category by remember(initial) { mutableStateOf(initial?.category ?: "") }
-    var retailText by remember(initial) {
-        mutableStateOf(if ((initial?.retailPrice ?: 0.0) > 0.0) initial!!.retailPrice.toString() else "")
+    val origName = initial?.name ?: ""
+    val origCategory = initial?.category ?: ""
+    val origRetail = if ((initial?.retailPrice ?: 0.0) > 0.0) initial!!.retailPrice.toString() else ""
+    val origWholesale = if ((initial?.wholesalePrice ?: 0.0) > 0.0) initial!!.wholesalePrice.toString() else ""
+
+    var name by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.name ?: origName)
     }
-    var wholesaleText by remember(initial) {
-        mutableStateOf(if ((initial?.wholesalePrice ?: 0.0) > 0.0) initial!!.wholesalePrice.toString() else "")
+    var category by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.category ?: origCategory)
     }
+    var retailText by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.retailPrice ?: origRetail)
+    }
+    var wholesaleText by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.wholesalePrice ?: origWholesale)
+    }
+    var showDiscardConfirm by rememberSaveable { mutableStateOf(false) }
+
+    val isDirty = name != origName ||
+        category != origCategory ||
+        retailText != origRetail ||
+        wholesaleText != origWholesale
+
+    LaunchedEffect(name, category, retailText, wholesaleText) {
+        if (isDirty) {
+            onDraftChange(name, category, retailText, wholesaleText)
+        }
+    }
+
+    fun requestDismiss() {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    DiscardChangesConfirmDialog(
+        visible = showDiscardConfirm,
+        onKeepEditing = { showDiscardConfirm = false },
+        onDiscard = {
+            showDiscardConfirm = false
+            onDismiss()
+        }
+    )
 
     val isEditing = initial != null
     val isDuplicateName = remember(name) {
@@ -1385,7 +1712,7 @@ private fun PlantRateDialog(
     val isValid = name.isNotBlank() && ((retailText.toDoubleOrNull() ?: 0.0) > 0.0 || (wholesaleText.toDoubleOrNull() ?: 0.0) > 0.0)
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { requestDismiss() },
         title = {
             Text(if (isEditing) "Edit Plant Rate" else "Add Plant Rate", fontWeight = FontWeight.Bold)
         },
@@ -1396,6 +1723,10 @@ private fun PlantRateDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                DraftRestoredChip(
+                    visible = restoredDraft != null,
+                    onDiscard = onDismiss
+                )
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -1498,11 +1829,37 @@ private fun PlantRateDialog(
                         Text("Delete", color = NurseryColors.DueRed)
                     }
                 }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = { requestDismiss() }) { Text("Cancel") }
             }
         }
     )
 }
+
+private val stringSnapshotMapSaver = listSaver<SnapshotStateMap<String, String>, String>(
+    save = { map -> map.entries.flatMap { listOf(it.key, it.value) } },
+    restore = { flat ->
+        mutableStateMapOf<String, String>().apply {
+            var idx = 0
+            while (idx + 1 < flat.size) {
+                put(flat[idx], flat[idx + 1])
+                idx += 2
+            }
+        }
+    }
+)
+
+private val boolSnapshotMapSaver = listSaver<SnapshotStateMap<String, Boolean>, String>(
+    save = { map -> map.entries.flatMap { listOf(it.key, if (it.value) "1" else "0") } },
+    restore = { flat ->
+        mutableStateMapOf<String, Boolean>().apply {
+            var idx = 0
+            while (idx + 1 < flat.size) {
+                put(flat[idx], flat[idx + 1] == "1")
+                idx += 2
+            }
+        }
+    }
+)
 
 @Composable
 private fun RateImportReviewDialog(
@@ -1511,15 +1868,23 @@ private fun RateImportReviewDialog(
     imageUri: String?,
     existingRates: List<PlantRate>,
     currencySymbol: String,
+    draftRestored: Boolean = false,
+    onDiscardRestoredDraft: () -> Unit = {},
+    onDraftChange: (List<ParsedRateRow>, Set<String>?, String?) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
     onApply: (List<PlantRate>, PlantRateImportPolicy) -> Unit
 ) {
-    var policy by remember { mutableStateOf(PlantRateImportPolicy.ADD_NEW_AND_UPDATE_EXISTING) }
-    var isMoreOptionsOpen by remember { mutableStateOf(false) }
-    var showReplaceConfirmDialog by remember { mutableStateOf(false) }
+    var policyName by rememberSaveable {
+        mutableStateOf(PlantRateImportPolicy.ADD_NEW_AND_UPDATE_EXISTING.name)
+    }
+    val policy = PlantRateImportPolicy.entries.firstOrNull { it.name == policyName }
+        ?: PlantRateImportPolicy.ADD_NEW_AND_UPDATE_EXISTING
+    var isMoreOptionsOpen by rememberSaveable { mutableStateOf(false) }
+    var showReplaceConfirmDialog by rememberSaveable { mutableStateOf(false) }
+    var showDiscardConfirm by rememberSaveable { mutableStateOf(false) }
 
     // Collapsible photo state
-    var showLargePhoto by remember { mutableStateOf(false) }
+    var showLargePhoto by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     var thumbnailBitmap by remember(imageUri) { mutableStateOf<Bitmap?>(null) }
 
@@ -1538,34 +1903,35 @@ private fun RateImportReviewDialog(
         }
     }
 
-    // Editable state keyed by row.id
-    val nameEdits = remember(parsedRows) {
+    // Editable state keyed by row.id (saved across rotation via rememberSaveable)
+    val rowsKey = remember(parsedRows) { parsedRows.joinToString(",") { it.id } }
+    val nameEdits = rememberSaveable(rowsKey, saver = stringSnapshotMapSaver) {
         mutableStateMapOf<String, String>().apply {
             parsedRows.forEach { row -> put(row.id, row.name) }
         }
     }
-    val wholesaleEdits = remember(parsedRows) {
+    val wholesaleEdits = rememberSaveable(rowsKey, saver = stringSnapshotMapSaver) {
         mutableStateMapOf<String, String>().apply {
             parsedRows.forEach { row ->
                 put(row.id, if (row.wholesalePrice > 0.0) row.wholesalePrice.toString() else "")
             }
         }
     }
-    val retailEdits = remember(parsedRows) {
+    val retailEdits = rememberSaveable(rowsKey, saver = stringSnapshotMapSaver) {
         mutableStateMapOf<String, String>().apply {
             parsedRows.forEach { row ->
                 put(row.id, if (row.retailPrice > 0.0) row.retailPrice.toString() else "")
             }
         }
     }
-    val categoryEdits = remember(parsedRows) {
+    val categoryEdits = rememberSaveable(rowsKey, saver = stringSnapshotMapSaver) {
         mutableStateMapOf<String, String>().apply {
             parsedRows.forEach { row -> put(row.id, row.category) }
         }
     }
 
     // Initial checked state: valid rows with prices and names start checked, problems start unchecked
-    val checkedMap = remember(parsedRows) {
+    val checkedMap = rememberSaveable(rowsKey, saver = boolSnapshotMapSaver) {
         mutableStateMapOf<String, Boolean>().apply {
             val nameCounts = parsedRows.groupingBy { PlantNameMatcher.normalize(it.name) }.eachCount()
             parsedRows.forEach { row ->
@@ -1577,6 +1943,39 @@ private fun RateImportReviewDialog(
             }
         }
     }
+
+    LaunchedEffect(
+        nameEdits.entries.toList(),
+        wholesaleEdits.entries.toList(),
+        retailEdits.entries.toList(),
+        categoryEdits.entries.toList(),
+        checkedMap.entries.toList(),
+        policyName
+    ) {
+        val updatedRows = parsedRows.map { row ->
+            row.copy(
+                name = nameEdits[row.id] ?: row.name,
+                category = categoryEdits[row.id] ?: row.category,
+                wholesalePrice = wholesaleEdits[row.id]?.toDoubleOrNull() ?: row.wholesalePrice,
+                retailPrice = retailEdits[row.id]?.toDoubleOrNull() ?: row.retailPrice
+            )
+        }
+        val selectedIds = checkedMap.filterValues { it }.keys.toSet()
+        onDraftChange(updatedRows, selectedIds, policyName)
+    }
+
+    fun requestDismiss() {
+        showDiscardConfirm = true
+    }
+
+    DiscardChangesConfirmDialog(
+        visible = showDiscardConfirm,
+        onKeepEditing = { showDiscardConfirm = false },
+        onDiscard = {
+            showDiscardConfirm = false
+            onDismiss()
+        }
+    )
 
     // Duplicate detection in this list
     val currentNormCounts = remember(nameEdits.values.toList()) {
@@ -1607,7 +2006,7 @@ private fun RateImportReviewDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { requestDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -1650,10 +2049,15 @@ private fun RateImportReviewDialog(
                             }
                         }
                     }
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = { requestDismiss() }) {
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = NurseryColors.DarkInk)
                     }
                 }
+
+                DraftRestoredChip(
+                    visible = draftRestored,
+                    onDiscard = onDiscardRestoredDraft
+                )
 
                 // Collapsible photo strip when image exists
                 if (thumbnailBitmap != null) {
@@ -1673,7 +2077,7 @@ private fun RateImportReviewDialog(
                             ) {
                                 Image(
                                     bitmap = thumbnailBitmap!!.asImageBitmap(),
-                                    contentDescription = "Original scan photo",
+                                    contentDescription = "Original Scan Photo",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .size(64.dp)
@@ -1681,7 +2085,7 @@ private fun RateImportReviewDialog(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = if (showLargePhoto) "Hide photo preview" else "Tap photo to compare digits",
+                                        text = if (showLargePhoto) "Hide Photo Preview" else "Tap Photo To Compare Digits",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = NurseryColors.Maroon
@@ -1703,7 +2107,7 @@ private fun RateImportReviewDialog(
                                 Spacer(Modifier.height(8.dp))
                                 Image(
                                     bitmap = thumbnailBitmap!!.asImageBitmap(),
-                                    contentDescription = "Full photo preview",
+                                    contentDescription = "Full Photo Preview",
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1735,7 +2139,7 @@ private fun RateImportReviewDialog(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier.heightIn(min = 34.dp)
                     ) {
-                        Text("Select all", style = MaterialTheme.typography.labelSmall)
+                        Text("Select All", style = MaterialTheme.typography.labelSmall)
                     }
 
                     OutlinedButton(
@@ -1743,7 +2147,7 @@ private fun RateImportReviewDialog(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier.heightIn(min = 34.dp)
                     ) {
-                        Text("Select none", style = MaterialTheme.typography.labelSmall)
+                        Text("Select None", style = MaterialTheme.typography.labelSmall)
                     }
 
                     OutlinedButton(
@@ -1765,7 +2169,7 @@ private fun RateImportReviewDialog(
                 }
 
                 // Rows list
-                LazyColumn(
+                OverscrollLazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
@@ -1793,22 +2197,22 @@ private fun RateImportReviewDialog(
 
                         when {
                             isNameMissing -> {
-                                statusLabel = "Name missing"
+                                statusLabel = "Name Missing"
                                 statusColor = Color.White
                                 statusBg = NurseryColors.DueRed
                             }
                             !hasPrice -> {
-                                statusLabel = "Missing price"
+                                statusLabel = "Missing Price"
                                 statusColor = Color.White
                                 statusBg = NurseryColors.DueRed
                             }
                             isDuplicateInList -> {
-                                statusLabel = "Duplicate in list"
+                                statusLabel = "Duplicate In List"
                                 statusColor = NurseryColors.WarningHeader
                                 statusBg = NurseryColors.WarningSoft
                             }
                             isWarningWholesaleHigher -> {
-                                statusLabel = "Check: wholesale higher than retail"
+                                statusLabel = "Check: Wholesale Higher Than Retail"
                                 statusColor = NurseryColors.WarningHeader
                                 statusBg = NurseryColors.WarningSoft
                             }
@@ -1818,7 +2222,7 @@ private fun RateImportReviewDialog(
                                 statusBg = NurseryColors.GreenSoft
                             }
                             match.retailPrice != currentR || match.wholesalePrice != currentW -> {
-                                statusLabel = "Will update (R ${match.retailPrice.toInt()} -> ${currentR.toInt()})"
+                                statusLabel = "Will Update (R ${match.retailPrice.toInt()} -> ${currentR.toInt()})"
                                 statusColor = NurseryColors.Maroon
                                 statusBg = NurseryColors.MaroonLight
                             }
@@ -1929,28 +2333,28 @@ private fun RateImportReviewDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { policy = PlantRateImportPolicy.ADD_NEW_AND_UPDATE_EXISTING }
+                                .clickable { policyName = PlantRateImportPolicy.ADD_NEW_AND_UPDATE_EXISTING.name }
                         ) {
                             RadioButton(
                                 selected = policy == PlantRateImportPolicy.ADD_NEW_AND_UPDATE_EXISTING,
-                                onClick = { policy = PlantRateImportPolicy.ADD_NEW_AND_UPDATE_EXISTING },
+                                onClick = { policyName = PlantRateImportPolicy.ADD_NEW_AND_UPDATE_EXISTING.name },
                                 colors = androidx.compose.material3.RadioButtonDefaults.colors(selectedColor = NurseryColors.Maroon)
                             )
-                            Text("Add new + update existing", style = MaterialTheme.typography.bodySmall)
+                            Text("Add New + Update Existing", style = MaterialTheme.typography.bodySmall)
                         }
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { policy = PlantRateImportPolicy.ADD_NEW_ONLY }
+                                .clickable { policyName = PlantRateImportPolicy.ADD_NEW_ONLY.name }
                         ) {
                             RadioButton(
                                 selected = policy == PlantRateImportPolicy.ADD_NEW_ONLY,
-                                onClick = { policy = PlantRateImportPolicy.ADD_NEW_ONLY },
+                                onClick = { policyName = PlantRateImportPolicy.ADD_NEW_ONLY.name },
                                 colors = androidx.compose.material3.RadioButtonDefaults.colors(selectedColor = NurseryColors.Maroon)
                             )
-                            Text("Add new only", style = MaterialTheme.typography.bodySmall)
+                            Text("Add New Only", style = MaterialTheme.typography.bodySmall)
                         }
 
                         if (source == RateReviewSource.FILE) {
@@ -1962,7 +2366,7 @@ private fun RateImportReviewDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("More options", style = MaterialTheme.typography.labelSmall, color = NurseryColors.MutedInk)
+                                Text("More Options", style = MaterialTheme.typography.labelSmall, color = NurseryColors.MutedInk)
                                 Icon(
                                     if (isMoreOptionsOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                     contentDescription = null,
@@ -1982,7 +2386,7 @@ private fun RateImportReviewDialog(
                                         onClick = { showReplaceConfirmDialog = true },
                                         colors = androidx.compose.material3.RadioButtonDefaults.colors(selectedColor = NurseryColors.DueRed)
                                     )
-                                    Text("Replace all plant rates (destructive)", style = MaterialTheme.typography.bodySmall, color = NurseryColors.DueRed)
+                                    Text("Replace All Plant Rates (Destructive)", style = MaterialTheme.typography.bodySmall, color = NurseryColors.DueRed)
                                 }
                             }
                         }
@@ -1997,7 +2401,7 @@ private fun RateImportReviewDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     OutlinedButton(
-                        onClick = onDismiss,
+                        onClick = { requestDismiss() },
                         modifier = Modifier
                             .weight(1f, fill = true)
                             .defaultMinSize(minWidth = 104.dp)
@@ -2032,7 +2436,10 @@ private fun RateImportReviewDialog(
                             .defaultMinSize(minWidth = 148.dp)
                             .heightIn(min = 48.dp)
                     ) {
-                        Text("Save $checkedCount plants", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (checkedCount == 1) "Save 1 Plant" else "Save $checkedCount Plants",
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -2049,7 +2456,7 @@ private fun RateImportReviewDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        policy = PlantRateImportPolicy.REPLACE_ALL
+                        policyName = PlantRateImportPolicy.REPLACE_ALL.name
                         showReplaceConfirmDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.DueRed)
@@ -2101,7 +2508,7 @@ private suspend fun parsePlantRatesFromUri(context: Context, uri: Uri): List<Par
                                 retailPrice = r,
                                 wholesalePrice = w,
                                 isValid = !nameMissing && hasPrice,
-                                statusNote = if (nameMissing) "Name missing" else if (!hasPrice) "Missing price" else ""
+                                statusNote = if (nameMissing) "Name Missing" else if (!hasPrice) "Missing Price" else ""
                             )
                         )
                     }
@@ -2210,7 +2617,7 @@ private suspend fun parsePlantRatesFromUri(context: Context, uri: Uri): List<Par
                     retailPrice = r,
                     wholesalePrice = w,
                     isValid = !nameMissing && hasPrice,
-                    statusNote = if (nameMissing) "Name missing" else if (!hasPrice) "Missing price" else ""
+                    statusNote = if (nameMissing) "Name Missing" else if (!hasPrice) "Missing Price" else ""
                 )
             )
         }
@@ -2324,22 +2731,64 @@ private fun CustomerCard(
 private fun CustomerFormDialog(
     title: String,
     initial: CustomerProfile?,
+    restoredDraft: CustomerFormDraft? = null,
+    onDraftChange: (String, String, String) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
     onSave: (CustomerProfile) -> Unit
 ) {
-    var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
-    var phone by remember(initial) { mutableStateOf(initial?.phoneNumber ?: "") }
-    var address by remember(initial) { mutableStateOf(initial?.address ?: "") }
+    val origName = initial?.name ?: ""
+    val origPhone = initial?.phoneNumber ?: ""
+    val origAddress = initial?.address ?: ""
+
+    var name by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.name ?: origName)
+    }
+    var phone by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.mobile ?: origPhone)
+    }
+    var address by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.address ?: origAddress)
+    }
+    var showDiscardConfirm by rememberSaveable { mutableStateOf(false) }
+
+    val isDirty = name != origName || phone != origPhone || address != origAddress
     val isValid = name.isNotBlank()
 
+    LaunchedEffect(name, phone, address) {
+        if (isDirty) {
+            onDraftChange(name, phone, address)
+        }
+    }
+
+    fun requestDismiss() {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    DiscardChangesConfirmDialog(
+        visible = showDiscardConfirm,
+        onKeepEditing = { showDiscardConfirm = false },
+        onDiscard = {
+            showDiscardConfirm = false
+            onDismiss()
+        }
+    )
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { requestDismiss() },
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                DraftRestoredChip(
+                    visible = restoredDraft != null,
+                    onDiscard = onDismiss
+                )
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -2384,7 +2833,7 @@ private fun CustomerFormDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = { requestDismiss() }) { Text("Cancel") }
         }
     )
 }
@@ -2433,25 +2882,68 @@ private fun SettleDueDialog(
     customer: CustomerProfile,
     customerBills: List<CashMemo>,
     currencySymbol: String,
+    restoredDraft: SettleDueDraft? = null,
+    onDraftChange: (String, String, String, String, Set<String>) -> Unit = { _, _, _, _, _ -> },
     onDismiss: () -> Unit,
     onConfirm: (Double, String, String, String, Set<String>?) -> Unit
 ) {
     val maxDue = round2(customer.outstandingBalance)
     val openBills = remember(customerBills) { PaymentAllocator.findOpenBills(customerBills) }
-    var selectedIds by remember(customer.id, openBills) {
-        mutableStateOf(openBills.map { it.id }.toSet())
-    }
-    var amountText by remember(customer.id) {
+    val origAmount = if (maxDue > 0.009) {
+        if (maxDue % 1.0 == 0.0) maxDue.toLong().toString() else maxDue.toString()
+    } else ""
+    val origMethod = "Cash"
+    val origDate = CashMemo.todayFormatted()
+    val origNote = ""
+
+    var selectedIdsList by rememberSaveable(customer.id, openBills.size, restoredDraft?.savedAtMs) {
         mutableStateOf(
-            if (maxDue > 0.009) {
-                if (maxDue % 1.0 == 0.0) maxDue.toLong().toString() else maxDue.toString()
-            } else ""
+            restoredDraft?.selectedBillIds?.takeIf { it.isNotEmpty() }
+                ?: openBills.map { it.id }
         )
     }
-    var method by remember(customer.id) { mutableStateOf("Cash") }
-    var dateText by remember(customer.id) { mutableStateOf(CashMemo.todayFormatted()) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var note by remember(customer.id) { mutableStateOf("") }
+    val selectedIds = remember(selectedIdsList) { selectedIdsList.toSet() }
+    var amountText by rememberSaveable(customer.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.amountText ?: origAmount)
+    }
+    var method by rememberSaveable(customer.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.method?.ifBlank { origMethod } ?: origMethod)
+    }
+    var dateText by rememberSaveable(customer.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.date?.ifBlank { origDate } ?: origDate)
+    }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    var note by rememberSaveable(customer.id, restoredDraft?.savedAtMs) {
+        mutableStateOf(restoredDraft?.note ?: origNote)
+    }
+    var showDiscardConfirm by rememberSaveable { mutableStateOf(false) }
+
+    val isDirty = amountText != origAmount ||
+        method != origMethod ||
+        note != origNote
+
+    LaunchedEffect(amountText, method, dateText, note, selectedIdsList) {
+        if (isDirty || restoredDraft != null) {
+            onDraftChange(amountText, method, dateText, note, selectedIdsList.toSet())
+        }
+    }
+
+    fun requestDismiss() {
+        if (isDirty || restoredDraft != null) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    DiscardChangesConfirmDialog(
+        visible = showDiscardConfirm,
+        onKeepEditing = { showDiscardConfirm = false },
+        onDiscard = {
+            showDiscardConfirm = false
+            onDismiss()
+        }
+    )
 
     val enteredAmount = amountText.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
     val exceedsDue = enteredAmount > maxDue + 0.009
@@ -2487,7 +2979,7 @@ private fun SettleDueDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { requestDismiss() },
         title = { Text("Receive Payment", fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -2497,6 +2989,10 @@ private fun SettleDueDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                DraftRestoredChip(
+                    visible = restoredDraft != null,
+                    onDiscard = onDismiss
+                )
                 Text("Customer: ${customer.name}", fontWeight = FontWeight.SemiBold)
                 Text(
                     text = "Outstanding Due: ${IndianCurrencyFormatter.formatInr(maxDue, currencySymbol)}",
@@ -2577,7 +3073,7 @@ private fun SettleDueDialog(
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("Note (optional)") },
+                    label = { Text("Note (Optional)") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -2585,7 +3081,7 @@ private fun SettleDueDialog(
 
                 if (openBills.isNotEmpty()) {
                     Text(
-                        text = "Open Bills (${selectedBills.size}/${openBills.size} selected)",
+                        text = "Open Bills (${selectedBills.size}/${openBills.size} Selected)",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = NurseryColors.Maroon
@@ -2595,7 +3091,7 @@ private fun SettleDueDialog(
                         val share = previewAllocation.shareByMemoId[bill.id] ?: 0.0
                         Surface(
                             onClick = {
-                                selectedIds = if (checked) selectedIds - bill.id else selectedIds + bill.id
+                                selectedIdsList = if (checked) (selectedIds - bill.id).toList() else (selectedIds + bill.id).toList()
                             },
                             shape = RoundedCornerShape(8.dp),
                             color = if (checked) NurseryColors.BotanicalGreenLight.copy(alpha = 0.35f) else NurseryColors.CreamBackground,
@@ -2614,7 +3110,7 @@ private fun SettleDueDialog(
                                 Checkbox(
                                     checked = checked,
                                     onCheckedChange = { isChecked ->
-                                        selectedIds = if (isChecked) selectedIds + bill.id else selectedIds - bill.id
+                                        selectedIdsList = if (isChecked) (selectedIds + bill.id).toList() else (selectedIds - bill.id).toList()
                                     },
                                     colors = CheckboxDefaults.colors(checkedColor = NurseryColors.BotanicalGreen)
                                 )
@@ -2685,7 +3181,7 @@ private fun SettleDueDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = { requestDismiss() }) { Text("Cancel") }
         }
     )
 }
@@ -2708,7 +3204,7 @@ private fun CustomerProfileHistoryDialog(
     onShareBillJpeg: (CashMemo) -> Unit,
     onShareBillPdf: (CashMemo) -> Unit
 ) {
-    var paymentsExpanded by remember(customer.id) { mutableStateOf(false) }
+    var paymentsExpanded by rememberSaveable(customer.id) { mutableStateOf(false) }
     var pendingDeletePayment by remember { mutableStateOf<CustomerPayment?>(null) }
     val billsById = remember(bills) { bills.associateBy { it.id } }
 
@@ -2847,7 +3343,7 @@ private fun CustomerProfileHistoryDialog(
                             ) {
                                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Recalculate from bills", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                Text("Recalculate From Bills", fontSize = 11.sp, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -2862,10 +3358,10 @@ private fun CustomerProfileHistoryDialog(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Create New Bill for this Customer", fontWeight = FontWeight.Bold)
+                    Text("Create New Bill For This Customer", fontWeight = FontWeight.Bold)
                 }
 
-                LazyColumn(
+                OverscrollLazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -3034,5 +3530,161 @@ private fun CustomerProfileHistoryDialog(
                 }
             }
         }
+    }
+}
+
+@Preview(name = "Customers Header 320dp 1.0x Collapsed+Badge", showBackground = true, widthDp = 320)
+@Composable
+private fun PreviewCustomersHeaderCollapsed10() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
+        CustomersStickyHeader(
+            customerCount = 42,
+            dueCount = 7,
+            totalBilled = 125000.0,
+            totalDue = 18500.0,
+            currencySymbol = "₹",
+            searchQuery = "",
+            onSearchQueryChange = {},
+            filterMode = 1,
+            onFilterModeChange = {},
+            panelExpanded = false,
+            onTogglePanel = {},
+            onAddCustomer = {}
+        )
+    }
+}
+
+@Preview(name = "Customers Header 320dp 1.5x Expanded", showBackground = true, widthDp = 320)
+@Composable
+private fun PreviewCustomersHeaderExpanded15() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.5f)) {
+        CustomersStickyHeader(
+            customerCount = 42,
+            dueCount = 7,
+            totalBilled = 125000.0,
+            totalDue = 18500.0,
+            currencySymbol = "₹",
+            searchQuery = "Mango",
+            onSearchQueryChange = {},
+            filterMode = 1,
+            onFilterModeChange = {},
+            panelExpanded = true,
+            onTogglePanel = {},
+            onAddCustomer = {}
+        )
+    }
+}
+
+@Preview(name = "Customers Header 320dp 2.0x Expanded", showBackground = true, widthDp = 320)
+@Composable
+private fun PreviewCustomersHeaderExpanded20() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 2.0f)) {
+        CustomersStickyHeader(
+            customerCount = 42,
+            dueCount = 7,
+            totalBilled = 125000.0,
+            totalDue = 18500.0,
+            currencySymbol = "₹",
+            searchQuery = "",
+            onSearchQueryChange = {},
+            filterMode = 0,
+            onFilterModeChange = {},
+            panelExpanded = true,
+            onTogglePanel = {},
+            onAddCustomer = {}
+        )
+    }
+}
+
+@Preview(name = "Plant Rates Header 320dp 1.0x Collapsed+Badge", showBackground = true, widthDp = 320)
+@Composable
+private fun PreviewPlantRatesHeaderCollapsed10() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
+        PlantRatesStickyHeader(
+            totalPlantCount = 85,
+            filteredPlantCount = 24,
+            distinctCategories = listOf("Fruit", "Timber"),
+            selectedCategory = "Fruit",
+            onSelectedCategoryChange = {},
+            searchQuery = "",
+            onSearchQueryChange = {},
+            sortOrder = PlantRateSortOrder.A_TO_Z,
+            onSortOrderChange = {},
+            panelExpanded = false,
+            onTogglePanel = {},
+            scanEngine = ScanEngine.GEMINI,
+            onSelectScanEngine = {},
+            rateNameStyle = RateNameStyle.ROMAN_WITH_HINDI,
+            onSelectRateNameStyle = {},
+            onOpenRatePaste = {},
+            onAddPlant = {},
+            onTakePhoto = {},
+            onChooseGallery = {},
+            onImportFile = {},
+            onExportCsv = {},
+            onExportJson = {}
+        )
+    }
+}
+
+@Preview(name = "Plant Rates Header 320dp 1.5x Expanded", showBackground = true, widthDp = 320)
+@Composable
+private fun PreviewPlantRatesHeaderExpanded15() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.5f)) {
+        PlantRatesStickyHeader(
+            totalPlantCount = 85,
+            filteredPlantCount = 85,
+            distinctCategories = listOf("Fruit", "Timber"),
+            selectedCategory = "All",
+            onSelectedCategoryChange = {},
+            searchQuery = "",
+            onSearchQueryChange = {},
+            sortOrder = PlantRateSortOrder.A_TO_Z,
+            onSortOrderChange = {},
+            panelExpanded = true,
+            onTogglePanel = {},
+            scanEngine = ScanEngine.GEMINI,
+            onSelectScanEngine = {},
+            rateNameStyle = RateNameStyle.ROMAN_WITH_HINDI,
+            onSelectRateNameStyle = {},
+            onOpenRatePaste = {},
+            onAddPlant = {},
+            onTakePhoto = {},
+            onChooseGallery = {},
+            onImportFile = {},
+            onExportCsv = {},
+            onExportJson = {}
+        )
+    }
+}
+
+@Preview(name = "Plant Rates Header 320dp 2.0x Expanded", showBackground = true, widthDp = 320)
+@Composable
+private fun PreviewPlantRatesHeaderExpanded20() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 2.0f)) {
+        PlantRatesStickyHeader(
+            totalPlantCount = 85,
+            filteredPlantCount = 24,
+            distinctCategories = listOf("Fruit", "Timber"),
+            selectedCategory = "Fruit",
+            onSelectedCategoryChange = {},
+            searchQuery = "",
+            onSearchQueryChange = {},
+            sortOrder = PlantRateSortOrder.A_TO_Z,
+            onSortOrderChange = {},
+            panelExpanded = true,
+            onTogglePanel = {},
+            scanEngine = ScanEngine.OTHER_AI,
+            onSelectScanEngine = {},
+            rateNameStyle = RateNameStyle.ENGLISH_WITH_HINDI,
+            onSelectRateNameStyle = {},
+            onOpenRatePaste = {},
+            onAddPlant = {},
+            onTakePhoto = {},
+            onChooseGallery = {},
+            onImportFile = {},
+            onExportCsv = {},
+            onExportJson = {}
+        )
     }
 }

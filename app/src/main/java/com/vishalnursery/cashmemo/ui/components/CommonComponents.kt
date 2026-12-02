@@ -61,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,22 +97,50 @@ fun UpiQrDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var activeTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
-    var showFullScreen by remember { mutableStateOf(false) }
+    var activeTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+    var showFullScreen by rememberSaveable { mutableStateOf(false) }
 
     // Permanent Store QR state
-    var storeVpa by remember(settings.upiVpa) { mutableStateOf(settings.upiVpa) }
-    var storePayeeName by remember(settings.shopNameEnglish) { mutableStateOf(settings.shopNameEnglish) }
-    var storeNote by remember(settings.upiDefaultNote) { mutableStateOf(settings.upiDefaultNote) }
+    var storeVpa by rememberSaveable(settings.upiVpa) { mutableStateOf(settings.upiVpa) }
+    var storePayeeName by rememberSaveable(settings.shopNameEnglish) { mutableStateOf(settings.shopNameEnglish) }
+    var storeNote by rememberSaveable(settings.upiDefaultNote) { mutableStateOf(settings.upiDefaultNote) }
     var storeSavedFeedback by remember { mutableStateOf(false) }
 
     // Custom One-Time QR state (blank by default with placeholder hint)
-    var customAmountText by remember { mutableStateOf("") }
-    var customVpa by remember(settings.upiVpa) { mutableStateOf(settings.upiVpa) }
-    var customPayeeName by remember(settings.shopNameEnglish) { mutableStateOf(settings.shopNameEnglish) }
-    var customNote by remember(billLabel, settings.upiDefaultNote) {
-        mutableStateOf(settings.upiDefaultNote.ifBlank { billLabel })
+    var customAmountText by rememberSaveable { mutableStateOf("") }
+    var customVpa by rememberSaveable(settings.upiVpa) { mutableStateOf(settings.upiVpa) }
+    var customPayeeName by rememberSaveable(settings.shopNameEnglish) { mutableStateOf(settings.shopNameEnglish) }
+    val baselineCustomNote = remember(billLabel, settings.upiDefaultNote) {
+        settings.upiDefaultNote.ifBlank { billLabel }
     }
+    var customNote by rememberSaveable(billLabel, settings.upiDefaultNote) {
+        mutableStateOf(baselineCustomNote)
+    }
+    var showDiscardConfirm by rememberSaveable { mutableStateOf(false) }
+    val isDirty = (
+        !storeSavedFeedback && (
+            storeVpa != settings.upiVpa ||
+                storePayeeName != settings.shopNameEnglish ||
+                storeNote != settings.upiDefaultNote
+            )
+        ) ||
+        customAmountText.isNotBlank() ||
+        customVpa != settings.upiVpa ||
+        customPayeeName != settings.shopNameEnglish ||
+        customNote != baselineCustomNote
+
+    val requestDismiss = {
+        if (isDirty) showDiscardConfirm = true else onDismiss()
+    }
+
+    DiscardChangesConfirmDialog(
+        visible = showDiscardConfirm,
+        onKeepEditing = { showDiscardConfirm = false },
+        onDiscard = {
+            showDiscardConfirm = false
+            onDismiss()
+        }
+    )
 
     val activeVpa = if (activeTab == 0) storeVpa else customVpa
     val activePayee = if (activeTab == 0) storePayeeName else customPayeeName
@@ -266,7 +295,7 @@ fun UpiQrDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -309,7 +338,7 @@ fun UpiQrDialog(
                         )
                     }
                     IconButton(
-                        onClick = onDismiss,
+                        onClick = requestDismiss,
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(

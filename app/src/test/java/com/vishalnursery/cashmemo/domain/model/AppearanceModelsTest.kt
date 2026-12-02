@@ -20,34 +20,35 @@ import java.nio.ByteOrder
 class AppearanceModelsTest {
 
     @Test
-    fun followPhoneDoesNotOverrideDensityScale() {
+    fun followPhoneDoesNotOverrideDensityScaleAndSnapsSliderFromSystemScale() {
         val defaults = AppearanceSettings()
-        assertEquals(AppFontScalePreset.FOLLOW_PHONE, defaults.scalePreset)
-        assertEquals(AppFontOption.SYSTEM_DEFAULT, defaults.fontOption)
+        assertNull(defaults.scaleOverride)
+        assertEquals(AppearanceFonts.SYSTEM_DEFAULT_ID, defaults.fontId)
+        assertEquals(AppearanceFonts.DEFAULT_DISPLAY_NAME, defaults.resolvedFontName())
         assertNull(defaults.resolveOverrideFontScale())
         assertEquals(1.45f, defaults.effectiveFontScale(1.45f), 0.0001f)
         assertEquals(145, defaults.effectiveScalePercent(1.45f))
+        assertEquals(1.45f, defaults.initialSliderScale(1.45f), 0.0001f)
+        assertEquals(2.00f, defaults.initialSliderScale(2.50f), 0.0001f)
+        assertEquals(0.80f, defaults.initialSliderScale(0.60f), 0.0001f)
     }
 
     @Test
-    fun fixedPresetsIgnoreSystemFontScale() {
-        val cases = listOf(
-            AppFontScalePreset.SMALL to 0.90f,
-            AppFontScalePreset.MEDIUM to 1.00f,
-            AppFontScalePreset.LARGE to 1.15f,
-            AppFontScalePreset.EXTRA_LARGE to 1.30f,
-            AppFontScalePreset.HUGE to 1.50f
-        )
-        for ((preset, expected) in cases) {
-            val settings = AppearanceSettings(scalePreset = preset, customScale = 1.99f)
-            assertEquals(expected, settings.resolveOverrideFontScale()!!, 0.0001f)
-            assertEquals(expected, settings.effectiveFontScale(2.0f), 0.0001f)
-            assertEquals(expected, settings.effectiveFontScale(0.7f), 0.0001f)
-        }
+    fun explicitScaleOverrideIgnoresSystemScaleAndClamps() {
+        val medium = AppearanceSettings(scaleOverride = 1.15f)
+        assertEquals(1.15f, medium.resolveOverrideFontScale()!!, 0.0001f)
+        assertEquals(1.15f, medium.effectiveFontScale(2.0f), 0.0001f)
+        assertEquals(1.15f, medium.effectiveFontScale(0.75f), 0.0001f)
+        assertEquals(115, medium.effectiveScalePercent(2.0f))
+
+        val high = AppearanceSettings(scaleOverride = 5.0f)
+        assertEquals(2.00f, high.resolveOverrideFontScale()!!, 0.0001f)
+        val low = AppearanceSettings(scaleOverride = 0.25f)
+        assertEquals(0.80f, low.resolveOverrideFontScale()!!, 0.0001f)
     }
 
     @Test
-    fun customScaleIsClampedAndStepped() {
+    fun customScaleIsClampedSnappedAndStepped() {
         assertEquals(0.80f, AppearanceScaleMath.clampScale(0.20f), 0.0001f)
         assertEquals(2.00f, AppearanceScaleMath.clampScale(3.50f), 0.0001f)
         assertEquals(1.00f, AppearanceScaleMath.clampScale(Float.NaN), 0.0001f)
@@ -57,42 +58,75 @@ class AppearanceModelsTest {
         assertEquals(0.80f, AppearanceScaleMath.stepCustomScale(0.80f, -1), 0.0001f)
         assertEquals(0.85f, AppearanceScaleMath.stepCustomScale(0.80f, +1), 0.0001f)
         assertEquals(2.00f, AppearanceScaleMath.stepCustomScale(2.00f, +1), 0.0001f)
-
-        val highCustom = AppearanceSettings(scalePreset = AppFontScalePreset.CUSTOM, customScale = 5.0f)
-        assertEquals(2.00f, highCustom.resolveOverrideFontScale()!!, 0.0001f)
     }
 
     @Test
-    fun missingOrCorruptCustomFontFallsBackToSystemDefault() {
+    fun legacyPresetMigrationMapsOldPresetsAndFollowPhoneCleanly() {
+        assertNull(AppearanceScaleMigration.migrateLegacyScale("follow_phone", 1.35f))
+        assertEquals(0.90f, AppearanceScaleMigration.migrateLegacyScale("small", null)!!, 0.0001f)
+        assertEquals(1.00f, AppearanceScaleMigration.migrateLegacyScale("medium", null)!!, 0.0001f)
+        assertEquals(1.15f, AppearanceScaleMigration.migrateLegacyScale("large", null)!!, 0.0001f)
+        assertEquals(1.30f, AppearanceScaleMigration.migrateLegacyScale("extra_large", null)!!, 0.0001f)
+        assertEquals(1.50f, AppearanceScaleMigration.migrateLegacyScale("huge", null)!!, 0.0001f)
+        assertEquals(1.75f, AppearanceScaleMigration.migrateLegacyScale("custom", 1.75f)!!, 0.0001f)
+        assertEquals(2.00f, AppearanceScaleMigration.migrateLegacyScale("custom", 4.00f)!!, 0.0001f)
+        assertEquals(0.95f, AppearanceScaleMigration.migrateLegacyScale(null, 0.95f)!!, 0.0001f)
+        assertNull(AppearanceScaleMigration.migrateLegacyScale(null, null))
+    }
+
+    @Test
+    fun missingOrCorruptCustomOrDownloadedFontFallsBackToSystemDefault() {
         val corruptCustom = AppearanceSettings(
-            scalePreset = AppFontScalePreset.LARGE,
-            fontOption = AppFontOption.CUSTOM,
+            scaleOverride = 1.15f,
+            fontId = AppearanceFonts.CUSTOM_ID,
+            fontDisplayName = "broken.ttf",
             customFontFileName = "broken.ttf",
             customFontInternalName = "user_font_broken.ttf",
             customFontHasDevanagari = false
         )
 
-        val (resolvedInvalid, fellBack) = AppearanceFallbackResolver.resolveSafeFontState(
+        val (resolvedInvalidCustom, customFellBack) = AppearanceFallbackResolver.resolveSafeFontState(
             settings = corruptCustom,
-            isCustomFileValid = false
+            isSelectedFileValid = false
         )
-        assertTrue(fellBack)
-        assertEquals(AppFontOption.SYSTEM_DEFAULT, resolvedInvalid.fontOption)
-        assertEquals("", resolvedInvalid.customFontFileName)
-        assertEquals("", resolvedInvalid.customFontInternalName)
-        assertEquals(AppFontScalePreset.LARGE, resolvedInvalid.scalePreset)
+        assertTrue(customFellBack)
+        assertEquals(AppearanceFonts.SYSTEM_DEFAULT_ID, resolvedInvalidCustom.fontId)
+        assertEquals("", resolvedInvalidCustom.customFontFileName)
+        assertEquals("", resolvedInvalidCustom.customFontInternalName)
+        assertEquals(1.15f, resolvedInvalidCustom.scaleOverride!!, 0.0001f)
 
-        val (resolvedValid, validFellBack) = AppearanceFallbackResolver.resolveSafeFontState(
+        val (resolvedValidCustom, customValidFellBack) = AppearanceFallbackResolver.resolveSafeFontState(
             settings = corruptCustom,
-            isCustomFileValid = true
+            isSelectedFileValid = true
         )
-        assertFalse(validFellBack)
-        assertEquals(AppFontOption.CUSTOM, resolvedValid.fontOption)
-        assertEquals("broken.ttf", resolvedValid.customFontFileName)
+        assertFalse(customValidFellBack)
+        assertEquals(AppearanceFonts.CUSTOM_ID, resolvedValidCustom.fontId)
+        assertEquals("broken.ttf", resolvedValidCustom.resolvedFontName())
+
+        val missingDownloaded = AppearanceSettings(
+            scaleOverride = 1.25f,
+            fontId = "roboto_slab",
+            fontDisplayName = "Roboto Slab"
+        )
+        val (resolvedDownloadedFallback, downloadedFellBack) = AppearanceFallbackResolver.resolveSafeFontState(
+            settings = missingDownloaded,
+            isSelectedFileValid = false
+        )
+        assertTrue(downloadedFellBack)
+        assertEquals(AppearanceFonts.SYSTEM_DEFAULT_ID, resolvedDownloadedFallback.fontId)
+        assertEquals(1.25f, resolvedDownloadedFallback.scaleOverride!!, 0.0001f)
+
+        val bundled = AppearanceSettings(fontId = AppearanceFonts.POPPINS_ID, fontDisplayName = "Poppins")
+        val (resolvedBundled, bundledFellBack) = AppearanceFallbackResolver.resolveSafeFontState(
+            settings = bundled,
+            isSelectedFileValid = false
+        )
+        assertFalse(bundledFellBack)
+        assertEquals("Poppins", resolvedBundled.resolvedFontName())
     }
 
     @Test
-    fun fontValidatorRejectsCorruptFilesAndAcceptsSfntHeaders() {
+    fun fontValidatorRejectsCorruptFilesAndAcceptsSfntAndBundledFonts() {
         assertFalse(FontValidator.hasValidFontHeader(byteArrayOf()))
         assertFalse(FontValidator.hasValidFontHeader("plain text file".toByteArray()))
         assertTrue(
@@ -114,32 +148,41 @@ class AppearanceModelsTest {
         try {
             tempCorrupt.writeText("definitely not a font binary")
             assertFalse(FontValidator.hasValidFontFile(tempCorrupt))
+            assertFalse(FontValidator.hasLatinCoverage(tempCorrupt.readBytes()))
             assertFalse(FontValidator.hasDevanagariCoverage(tempCorrupt.readBytes()))
+            assertFalse(FontValidator.hasVariableWeightAxis(tempCorrupt.readBytes()))
         } finally {
             tempCorrupt.delete()
         }
 
-        // Verify at least one bundled OFL font resolves Latin + Devanagari cleanly when run from project dir
         val candidates = listOf(
             File("src/main/res/font/poppins_regular.ttf"),
             File("app/src/main/res/font/poppins_regular.ttf")
         )
         val bundledFont = candidates.firstOrNull { it.exists() }
         if (bundledFont != null) {
+            val bytes = bundledFont.readBytes()
             assertTrue(FontValidator.hasValidFontFile(bundledFont))
-            assertTrue(FontValidator.hasDevanagariCoverage(bundledFont.readBytes()))
+            assertTrue(FontValidator.hasLatinCoverage(bytes))
+            assertTrue(FontValidator.hasDevanagariCoverage(bytes))
         }
     }
 
     @Test
-    fun appearanceSettingsNeverLeakIntoSyncOrBackupDtos() {
+    fun appearanceDownloadedFontsAndDraftsNeverLeakIntoSyncOrBackupDtos() {
         val forbiddenFragments = listOf(
             "appearance",
             "fontScale",
             "scalePreset",
+            "scaleOverride",
             "fontOption",
+            "fontId",
+            "fontDisplayName",
             "customFont",
-            "customScale"
+            "customScale",
+            "downloadedFont",
+            "draft",
+            "playProtect"
         )
 
         val classesToInspect = listOf(
@@ -153,7 +196,7 @@ class AppearanceModelsTest {
                 val lower = field.name.lowercase()
                 for (fragment in forbiddenFragments) {
                     assertFalse(
-                        "Unexpected appearance field ${field.name} on ${clazz.simpleName}",
+                        "Unexpected local-only field ${field.name} on ${clazz.simpleName}",
                         lower.contains(fragment.lowercase())
                     )
                 }

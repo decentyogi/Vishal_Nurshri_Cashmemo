@@ -225,7 +225,7 @@ enum class ScanEngine(val wireValue: String, val label: String) {
 enum class RateNameStyle(val wireValue: String, val label: String) {
     ROMAN_WITH_HINDI("roman_with_hindi", "Roman + Hindi"),
     ENGLISH_WITH_HINDI("english_with_hindi", "English + Hindi"),
-    AS_WRITTEN("as_written", "As written");
+    AS_WRITTEN("as_written", "As Written");
 
     companion object {
         fun fromWire(value: String?) = entries.firstOrNull { it.wireValue == value } ?: ROMAN_WITH_HINDI

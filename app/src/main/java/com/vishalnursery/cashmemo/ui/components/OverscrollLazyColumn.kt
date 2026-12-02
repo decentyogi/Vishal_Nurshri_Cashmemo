@@ -88,6 +88,7 @@ fun rememberFallbackVerticalOverscrollModifier(
  * (stretch on Android 12+, glow on Android <12) even when items do not fill the
  * viewport or when an empty-state item is shown.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OverscrollLazyColumn(
     modifier: Modifier = Modifier,

@@ -776,18 +776,19 @@ private fun FontMetadataLine(
 ) {
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        itemVerticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
             text = category,
             style = MaterialTheme.typography.labelSmall,
-            color = NurseryColors.MutedInk
+            color = NurseryColors.MutedInk,
+            modifier = Modifier.align(Alignment.CenterVertically)
         )
         if (hasHindi) {
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = NurseryColors.BotanicalGreenLight
+                color = NurseryColors.BotanicalGreenLight,
+                modifier = Modifier.align(Alignment.CenterVertically)
             ) {
                 Text(
                     text = "Hindi",
@@ -801,7 +802,8 @@ private fun FontMetadataLine(
         Text(
             text = "• $sizeText • $license",
             style = MaterialTheme.typography.labelSmall,
-            color = NurseryColors.MutedInk
+            color = NurseryColors.MutedInk,
+            modifier = Modifier.align(Alignment.CenterVertically)
         )
     }
 }
@@ -822,20 +824,22 @@ private fun FontPickerFooter(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            itemVerticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             val noun = if (downloadedCount == 1) "Font" else "Fonts"
             Text(
                 text = "Downloaded: $downloadedCount $noun • ${formatFontBytes(downloadedBytes)}",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = NurseryColors.InkDark
+                color = NurseryColors.InkDark,
+                modifier = Modifier.align(Alignment.CenterVertically)
             )
             TextButton(
                 onClick = onDeleteAllClick,
                 enabled = downloadedCount > 0,
-                modifier = Modifier.heightIn(min = 40.dp)
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .align(Alignment.CenterVertically)
             ) {
                 Text(
                     text = stringResource(R.string.font_picker_delete_all),

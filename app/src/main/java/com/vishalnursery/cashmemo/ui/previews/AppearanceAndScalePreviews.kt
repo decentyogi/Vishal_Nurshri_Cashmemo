@@ -68,7 +68,7 @@ import com.vishalnursery.cashmemo.ui.viewmodel.AppDestination
 import com.vishalnursery.cashmemo.ui.viewmodel.NotesUiState
 import com.vishalnursery.cashmemo.ui.viewmodel.RateScanUiState
 
-private fun sampleAppearance(scale: Float, fontId: String = AppearanceFonts.POPPINS): AppearanceSettings {
+private fun sampleAppearance(scale: Float, fontId: String = AppearanceFonts.POPPINS_ID): AppearanceSettings {
     return AppearanceSettings(
         scaleOverride = scale,
         fontId = fontId,

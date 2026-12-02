@@ -49,12 +49,12 @@ fun DraftRestoredChip(
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.align(Alignment.CenterVertically)
             ) {
                 Icon(
                     imageVector = Icons.Default.Restore,
@@ -72,7 +72,9 @@ fun DraftRestoredChip(
             TextButton(
                 onClick = onDiscard,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.heightIn(min = 34.dp)
+                modifier = Modifier
+                    .heightIn(min = 34.dp)
+                    .align(Alignment.CenterVertically)
             ) {
                 Text(
                     text = "Discard",

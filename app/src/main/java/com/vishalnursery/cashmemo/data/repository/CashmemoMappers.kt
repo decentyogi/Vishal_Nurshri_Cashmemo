@@ -32,6 +32,7 @@ import com.vishalnursery.cashmemo.domain.model.PaymentAllocation
 import com.vishalnursery.cashmemo.domain.model.PlantRate
 import com.vishalnursery.cashmemo.domain.model.TodoPriority
 import com.vishalnursery.cashmemo.domain.model.TodoTask
+import java.util.UUID
 
 fun MemoWithItems.toDomain(laterPaid: Double = 0.0): CashMemo = CashMemo(
     id = memo.id,
@@ -166,9 +167,10 @@ fun BillDto.toDomain(synced: Boolean = true): CashMemo = CashMemo(
     customerMobile = customerMobile,
     customerAddress = customerAddress,
     customerGstin = customerGstin,
-    items = items.mapIndexed { idx, dto ->
-        MemoItem(
-            id = dto.id.ifBlank { "itm_${idx}_${System.nanoTime()}" },
+    items = items.orEmpty().mapIndexedNotNull { idx, dto ->
+        @Suppress("SENSELESS_COMPARISON")
+        if (dto == null) null else MemoItem(
+            id = dto.id.ifBlank { "itm_${idx}_${UUID.randomUUID().toString().take(8)}" },
             serialNo = if (dto.serialNo > 0) dto.serialNo else idx + 1,
             description = dto.description,
             quantity = dto.quantity,
@@ -236,7 +238,7 @@ fun CustomerProfile.toDto(): CustomerDto = CustomerDto(
 )
 
 fun CustomerDto.toDomain(): CustomerProfile = CustomerProfile(
-    id = id.ifBlank { "cust_${System.currentTimeMillis()}" },
+    id = id.ifBlank { "cust_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}" },
     name = name,
     phoneNumber = phoneNumber,
     address = address,
@@ -276,7 +278,7 @@ fun PlantRate.toDto(): PlantRateDto = PlantRateDto(
 )
 
 fun PlantRateDto.toDomain(): PlantRate = PlantRate(
-    id = id.ifBlank { "pr_${System.currentTimeMillis()}" },
+    id = id.ifBlank { "pr_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}" },
     name = name,
     category = category,
     retailPrice = retailPrice,
@@ -390,7 +392,7 @@ fun CustomerPayment.toDto(): PaymentDto = PaymentDto(
 )
 
 fun PaymentDto.toDomain(): CustomerPayment {
-    val payId = id.ifBlank { "pay_${System.currentTimeMillis()}" }
+    val payId = id.ifBlank { "pay_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}" }
     return CustomerPayment(
         id = payId,
         customerId = customerId,
@@ -401,9 +403,10 @@ fun PaymentDto.toDomain(): CustomerPayment {
         note = note,
         date = date.ifBlank { CashMemo.todayFormatted() },
         createdAt = if (createdAt > 0L) createdAt else System.currentTimeMillis(),
-        allocations = allocations.orEmpty().map { a ->
-            PaymentAllocation(
-                id = a.id.ifBlank { "alloc_${System.nanoTime()}" },
+        allocations = allocations.orEmpty().mapNotNull { a ->
+            @Suppress("SENSELESS_COMPARISON")
+            if (a == null) null else PaymentAllocation(
+                id = a.id.ifBlank { "alloc_${UUID.randomUUID().toString().take(8)}" },
                 paymentId = payId,
                 memoId = a.memoId,
                 amount = a.amount
@@ -446,7 +449,7 @@ fun GeneralNote.toDto(): NoteDto = NoteDto(
 )
 
 fun NoteDto.toDomain(): GeneralNote = GeneralNote(
-    id = id.ifBlank { "note_${System.currentTimeMillis()}" },
+    id = id.ifBlank { "note_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}" },
     title = title,
     body = body,
     customerId = customerId,
@@ -496,7 +499,7 @@ fun TodoTask.toDto(): TodoDto = TodoDto(
 )
 
 fun TodoDto.toDomain(): TodoTask = TodoTask(
-    id = id.ifBlank { "todo_${System.currentTimeMillis()}" },
+    id = id.ifBlank { "todo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}" },
     title = title,
     dueDate = dueDate,
     priority = TodoPriority.fromWire(priority),

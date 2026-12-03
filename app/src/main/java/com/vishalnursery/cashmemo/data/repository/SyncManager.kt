@@ -1,6 +1,7 @@
 package com.vishalnursery.cashmemo.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.vishalnursery.cashmemo.data.local.CashmemoDatabase
@@ -139,40 +140,36 @@ class SyncManager(
         runCatching {
             require(file.exists()) { "Snapshot file does not exist" }
             val json = file.readText(Charsets.UTF_8)
-            val payload = gson.fromJson(json, BackupPayloadDto::class.java)
-                ?: error("Corrupt snapshot file")
+            val payload = parseValidatedBackupJson(gson, json)
 
-            var memosReinserted = 0
-            for (b in payload.bills.orEmpty()) {
-                val domain = b.toDomain(synced = false)
-                memoDao.upsertMemoWithItems(domain.toEntity(), domain.toItemEntities())
-                memosReinserted++
+            val memos = payload.bills.orSafeNonNull().map { it.toDomain(synced = false) }
+            val customers = payload.customers.orSafeNonNull().map { it.toDomain().toEntity() }
+            val rates = payload.rates.orSafeNonNull().map { it.toDomain().toEntity() }
+            val payments = payload.payments.orSafeNonNull().map { it.toDomain() }
+            val notesReinserted = payload.notes.orSafeNonNull().map { it.toDomain().toEntity() }
+            val todosReinserted = payload.todos.orSafeNonNull().map { it.toDomain().toEntity() }
+
+            database.withTransaction {
+                for (domain in memos) {
+                    memoDao.upsertMemoWithItems(domain.toEntity(), domain.toItemEntities())
+                }
+                if (customers.isNotEmpty()) {
+                    customerDao.upsertAll(customers)
+                }
+                if (rates.isNotEmpty()) {
+                    rateDao.upsertAll(rates)
+                }
+                for (domain in payments) {
+                    paymentDao.upsertPaymentWithAllocations(domain.toEntity(), domain.toAllocationEntities())
+                }
+                if (notesReinserted.isNotEmpty()) {
+                    noteDao.upsertAll(notesReinserted)
+                }
+                if (todosReinserted.isNotEmpty()) {
+                    todoDao.upsertAll(todosReinserted)
+                }
             }
-            var customersReinserted = 0
-            for (c in payload.customers.orEmpty()) {
-                customerDao.upsertCustomer(c.toDomain().toEntity())
-                customersReinserted++
-            }
-            var ratesReinserted = 0
-            for (r in payload.rates.orEmpty()) {
-                rateDao.upsertRate(r.toDomain().toEntity())
-                ratesReinserted++
-            }
-            var paymentsReinserted = 0
-            for (p in payload.payments.orEmpty()) {
-                val domain = p.toDomain()
-                paymentDao.upsertPaymentWithAllocations(domain.toEntity(), domain.toAllocationEntities())
-                paymentsReinserted++
-            }
-            val notesReinserted = payload.notes.orEmpty().map { it.toDomain().toEntity() }
-            if (notesReinserted.isNotEmpty()) {
-                noteDao.upsertAll(notesReinserted)
-            }
-            val todosReinserted = payload.todos.orEmpty().map { it.toDomain().toEntity() }
-            if (todosReinserted.isNotEmpty()) {
-                todoDao.upsertAll(todosReinserted)
-            }
-            "Restored from snapshot: $memosReinserted bills, $customersReinserted customers, $ratesReinserted plant rates, $paymentsReinserted payments, ${notesReinserted.size} notes, ${todosReinserted.size} tasks"
+            "Restored from snapshot: ${memos.size} bills, ${customers.size} customers, ${rates.size} plant rates, ${payments.size} payments, ${notesReinserted.size} notes, ${todosReinserted.size} tasks"
         }
     }
 

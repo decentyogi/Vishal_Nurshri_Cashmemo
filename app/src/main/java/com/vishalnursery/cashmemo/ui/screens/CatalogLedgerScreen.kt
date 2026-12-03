@@ -3179,9 +3179,7 @@ internal fun filterBillsForCustomer(customer: CustomerProfile, memos: List<CashM
     val cPhone = customer.phoneNumber.trim()
     val cName = customer.name.trim()
     return memos.filter { m ->
-        CustomerMatcher.matches(m.customerName, m.customerMobile, cName, cPhone) ||
-            (cPhone.isNotEmpty() && m.customerMobile.trim() == cPhone) ||
-            (cName.isNotEmpty() && m.customerName.trim().equals(cName, ignoreCase = true))
+        CustomerMatcher.matches(m.customerName, m.customerMobile, cName, cPhone)
     }.sortedByDescending { it.createdAt }
 }
 
@@ -3189,10 +3187,8 @@ internal fun filterPaymentsForCustomer(customer: CustomerProfile, payments: List
     val cPhone = customer.phoneNumber.trim()
     val cName = customer.name.trim()
     return payments.filter { p ->
-        p.customerId == customer.id ||
-            CustomerMatcher.matches(p.customerName, p.customerMobile, cName, cPhone) ||
-            (cPhone.isNotEmpty() && p.customerMobile.trim() == cPhone) ||
-            (cName.isNotEmpty() && p.customerName.trim().equals(cName, ignoreCase = true))
+        (customer.id.isNotBlank() && p.customerId == customer.id) ||
+            CustomerMatcher.matches(p.customerName, p.customerMobile, cName, cPhone)
     }.sortedByDescending { it.createdAt }
 }
 

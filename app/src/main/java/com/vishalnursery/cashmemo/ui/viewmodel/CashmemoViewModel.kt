@@ -1061,10 +1061,7 @@ class CashmemoViewModel(
         val memos = _uiState.value.allMemos
         val matchedMemo = memos
             .filter { m -> excludeMemoId == null || m.id != excludeMemoId }
-            .filter { m ->
-                (cleanPhone.isNotEmpty() && m.customerMobile.trim() == cleanPhone) ||
-                    (cleanName.isNotEmpty() && m.customerName.trim().equals(cleanName, ignoreCase = true))
-            }
+            .filter { m -> CustomerMatcher.matches(m.customerName, m.customerMobile, cleanName, cleanPhone) }
             .maxByOrNull { it.createdAt }
 
         return matchedMemo?.isWholesale
@@ -1654,19 +1651,24 @@ class CashmemoViewModel(
                 }
                 PendingEditorAction.SAVE_ONLY, PendingEditorAction.SAVE_AND_PRINT -> {
                     val printAfterSave = action == PendingEditorAction.SAVE_AND_PRINT
+                    _uiState.update { it.copy(editor = it.editor.copy(isSavingMemo = true)) }
                     viewModelScope.launch {
-                        repository.saveMemo(memo, linkedOrderId = linkedOrderId)
-                            .onSuccess { saved ->
-                                val label = if (saved.isOrder) "Order" else "Memo"
-                                _events.emit(UiEvent.ShowMessage("$label #${saved.memoNumber} saved successfully"))
-                                if (printAfterSave) {
-                                    _events.emit(UiEvent.TriggerPrint(saved, settings))
+                        try {
+                            repository.saveMemo(memo, linkedOrderId = linkedOrderId)
+                                .onSuccess { saved ->
+                                    val label = if (saved.isOrder) "Order" else "Memo"
+                                    _events.emit(UiEvent.ShowMessage("$label #${saved.memoNumber} saved successfully"))
+                                    if (printAfterSave) {
+                                        _events.emit(UiEvent.TriggerPrint(saved, settings))
+                                    }
+                                    resetEditorAndNavigateToHistory(saved, settings)
                                 }
-                                resetEditorAndNavigateToHistory(saved, settings)
-                            }
-                            .onFailure { err ->
-                                _events.emit(UiEvent.ShowMessage("Failed to save: ${err.localizedMessage}"))
-                            }
+                                .onFailure { err ->
+                                    _events.emit(UiEvent.ShowMessage("Failed to save: ${err.localizedMessage}"))
+                                }
+                        } finally {
+                            _uiState.update { it.copy(editor = it.editor.copy(isSavingMemo = false)) }
+                        }
                     }
                 }
             }

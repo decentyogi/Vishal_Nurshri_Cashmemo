@@ -1,8 +1,10 @@
 package com.vishalnursery.cashmemo.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonParser
 import com.vishalnursery.cashmemo.data.local.CashmemoDatabase
 import com.vishalnursery.cashmemo.data.local.SettingsDataStore
 import com.vishalnursery.cashmemo.data.remote.DynamicBaseUrlClient
@@ -417,8 +419,7 @@ class CashmemoRepository(
         sb.append('\uFEFF') // UTF-8 BOM so Excel opens Hindi characters properly
         sb.appendLine("PlantName,Category,RetailPrice,WholesalePrice")
         for (r in rates) {
-            fun esc(s: String) = "\"${s.replace("\"", "\"\"")}\""
-            sb.appendLine("${esc(r.name)},${esc(r.category)},${r.retailPrice},${r.wholesalePrice}")
+            sb.appendLine("${escapeCsvCell(r.name)},${escapeCsvCell(r.category)},${r.retailPrice},${r.wholesalePrice}")
         }
         sb.toString()
     }
@@ -536,32 +537,56 @@ class CashmemoRepository(
 
     suspend fun importBackupJson(json: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val payload = gson.fromJson(json, BackupPayloadDto::class.java)
-                ?: error("Invalid backup JSON")
+            val payload = parseValidatedBackupJson(gson, json)
+            val importedMemos = payload.bills.orSafeNonNull().map { it.toDomain(synced = false) }
+            val importedCustomers = payload.customers.orSafeNonNull().map { it.toDomain().toEntity() }
+            val importedRates = payload.rates.orSafeNonNull().map { it.toDomain().toEntity() }
+            val importedPayments = payload.payments.orSafeNonNull().map { it.toDomain() }
+            val importedNotes = payload.notes.orSafeNonNull().map { it.toDomain().toEntity() }
+            val importedTodos = payload.todos.orSafeNonNull().map { it.toDomain().toEntity() }
+
+            database.withTransaction {
+                for (m in importedMemos) {
+                    memoDao.upsertMemoWithItems(m.toEntity(), m.toItemEntities())
+                }
+                if (importedCustomers.isNotEmpty()) {
+                    customerDao.upsertAll(importedCustomers)
+                }
+                if (importedRates.isNotEmpty()) {
+                    rateDao.upsertAll(importedRates)
+                }
+                for (p in importedPayments) {
+                    paymentDao.upsertPaymentWithAllocations(p.toEntity(), p.toAllocationEntities())
+                }
+                if (importedNotes.isNotEmpty()) {
+                    noteDao.upsertAll(importedNotes)
+                }
+                if (importedTodos.isNotEmpty()) {
+                    todoDao.upsertAll(importedTodos)
+                }
+            }
+
             val currentSettings = settingsDataStore.getSettingsOnce()
             payload.settings?.let {
                 settingsDataStore.saveSettings(it.mergeInto(currentSettings))
             }
-            val importedMemos = payload.bills.orEmpty().map { it.toDomain(synced = false) }
+            var maxCashImported = 0
+            var maxOrderImported = 0
             for (m in importedMemos) {
-                memoDao.upsertMemoWithItems(m.toEntity(), m.toItemEntities())
+                val num = m.memoNumber.filter { it.isDigit() }.toIntOrNull() ?: 0
+                if (m.isOrder) {
+                    if (num > maxOrderImported) maxOrderImported = num
+                } else {
+                    if (num > maxCashImported) maxCashImported = num
+                }
             }
-            val importedCustomers = payload.customers.orEmpty().map { it.toDomain().toEntity() }
-            customerDao.upsertAll(importedCustomers)
-            val importedRates = payload.rates.orEmpty().map { it.toDomain().toEntity() }
-            rateDao.upsertAll(importedRates)
-            val importedPayments = payload.payments.orEmpty().map { it.toDomain() }
-            for (p in importedPayments) {
-                paymentDao.upsertPaymentWithAllocations(p.toEntity(), p.toAllocationEntities())
+            if (maxCashImported > 0) {
+                settingsDataStore.incrementNextMemoIfNeeded(maxCashImported.toString())
             }
-            val importedNotes = payload.notes.orEmpty().map { it.toDomain().toEntity() }
-            if (importedNotes.isNotEmpty()) {
-                noteDao.upsertAll(importedNotes)
+            if (maxOrderImported > 0) {
+                settingsDataStore.incrementNextOrderIfNeeded(maxOrderImported.toString())
             }
-            val importedTodos = payload.todos.orEmpty().map { it.toDomain().toEntity() }
-            if (importedTodos.isNotEmpty()) {
-                todoDao.upsertAll(importedTodos)
-            }
+
             if (syncHooks?.isEnabledSync() == true) {
                 val now = System.currentTimeMillis()
                 payload.settings?.let {
@@ -593,17 +618,17 @@ class CashmemoRepository(
             it.toDomain(laterPaid = laterPaidByMemo[it.memo.id] ?: 0.0)
         }
         val sb = StringBuilder()
+        sb.append('\uFEFF') // UTF-8 BOM so Excel opens Hindi characters properly
         sb.appendLine("MemoNumber,Date,CustomerName,Mobile,Address,Subtotal,Discount,Tax,PreviousDues,GrandTotal,PaidAmount,BalanceDue,PaymentMethod,Status")
         for (m in memos) {
-            fun esc(value: String): String = "\"${value.replace("\"", "\"\"")}\""
             val effectiveStatus = if (m.hasEffectivePendingDue) m.paymentStatusNote else "Fully Paid"
             sb.appendLine(
                 listOf(
-                    esc(m.memoNumber),
-                    esc(m.date),
-                    esc(m.customerName),
-                    esc(m.customerMobile),
-                    esc(m.customerAddress),
+                    escapeCsvCell(m.memoNumber),
+                    escapeCsvCell(m.date),
+                    escapeCsvCell(m.customerName),
+                    escapeCsvCell(m.customerMobile),
+                    escapeCsvCell(m.customerAddress),
                     m.subtotal.toString(),
                     m.discount.toString(),
                     m.taxAmount.toString(),
@@ -611,8 +636,8 @@ class CashmemoRepository(
                     m.grandTotal.toString(),
                     m.effectivePaid.toString(),
                     m.effectiveDue.toString(),
-                    esc(m.paymentMethod),
-                    esc(effectiveStatus)
+                    escapeCsvCell(m.paymentMethod),
+                    escapeCsvCell(effectiveStatus)
                 ).joinToString(",")
             )
         }
@@ -665,11 +690,7 @@ class CashmemoRepository(
     }
 
     private fun matchesCustomer(rawName: String, rawPhone: String, customer: CustomerProfile): Boolean {
-        val name = rawName.trim()
-        val phone = rawPhone.trim()
-        return CustomerMatcher.matches(name, phone, customer.name, customer.phoneNumber) ||
-            (phone.isNotEmpty() && phone == customer.phoneNumber.trim()) ||
-            (name.isNotEmpty() && name.equals(customer.name.trim(), ignoreCase = true))
+        return CustomerMatcher.matches(rawName, rawPhone, customer.name, customer.phoneNumber)
     }
 
     private suspend fun reconcileCustomerFromMemos(rawName: String, rawPhone: String, rawAddress: String) {
@@ -730,4 +751,30 @@ class CashmemoRepository(
             ).toEntity()
         )
     }
+}
+
+internal fun escapeCsvCell(value: String): String {
+    val formulaStarters = charArrayOf('=', '+', '-', '@', '\t', '\r')
+    val needsPrefix = value.firstOrNull() in formulaStarters ||
+        value.trimStart().firstOrNull() in formulaStarters
+    val safe = if (needsPrefix) "'$value" else value
+    return "\"${safe.replace("\"", "\"\"")}\""
+}
+
+internal fun <T : Any> List<T>?.orSafeNonNull(): List<T> =
+    this?.filter {
+        @Suppress("SENSELESS_COMPARISON")
+        (it != null)
+    }.orEmpty()
+
+internal fun parseValidatedBackupJson(gson: Gson, json: String): BackupPayloadDto {
+    require(json.isNotBlank()) { "Backup file is empty" }
+    val element = runCatching { JsonParser.parseString(json) }
+        .getOrElse { throw IllegalArgumentException("Invalid backup JSON format", it) }
+    val obj = element.takeIf { it.isJsonObject }?.asJsonObject
+        ?: throw IllegalArgumentException("Invalid backup JSON: expected a JSON object")
+    val knownKeys = listOf("settings", "bills", "customers", "rates", "payments", "notes", "todos")
+    require(knownKeys.any { obj.has(it) }) { "Unrecognized backup file: missing data sections" }
+    return gson.fromJson(obj, BackupPayloadDto::class.java)
+        ?: throw IllegalArgumentException("Invalid backup JSON payload")
 }

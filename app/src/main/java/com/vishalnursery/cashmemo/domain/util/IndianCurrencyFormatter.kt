@@ -1,5 +1,6 @@
 package com.vishalnursery.cashmemo.domain.util
 
+import com.vishalnursery.cashmemo.domain.model.round2
 import java.net.URLEncoder
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
@@ -28,10 +29,12 @@ object IndianCurrencyFormatter {
     private val indianCompactFormat = DecimalFormat("##,##,##0", indianSymbols)
 
     fun formatInr(amount: Double, symbol: String = "₹", includeDecimals: Boolean = true): String {
+        val clean = if (amount.isFinite()) amount else 0.0
+        val normalized = if (clean == 0.0) 0.0 else clean
         val formatted = if (includeDecimals) {
-            indianDecimalFormat.format(amount)
+            indianDecimalFormat.format(normalized)
         } else {
-            indianCompactFormat.format(amount)
+            indianCompactFormat.format(normalized)
         }
         return "$symbol $formatted"
     }
@@ -99,7 +102,7 @@ object IndianCurrencyFormatter {
         val encodedName = URLEncoder.encode(cleanName, "UTF-8").replace("+", "%20")
         val cleanNote = note.trim()
         val encodedNote = URLEncoder.encode(cleanNote, "UTF-8").replace("+", "%20")
-        val cleanAmount = if (amount.isFinite()) amount else 0.0
+        val cleanAmount = round2(if (amount.isFinite()) amount else 0.0)
         return buildString {
             append("upi://pay?pa=").append(cleanVpa)
             append("&pn=").append(encodedName)

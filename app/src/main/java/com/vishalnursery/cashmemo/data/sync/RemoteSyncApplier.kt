@@ -570,11 +570,7 @@ class RemoteSyncApplier(
         rawPhone: String,
         customer: CustomerProfile
     ): Boolean {
-        val name = rawName.trim()
-        val phone = rawPhone.trim()
-        return CustomerMatcher.matches(name, phone, customer.name, customer.phoneNumber) ||
-            (phone.isNotEmpty() && phone == customer.phoneNumber.trim()) ||
-            (name.isNotEmpty() && name.equals(customer.name.trim(), ignoreCase = true))
+        return CustomerMatcher.matches(rawName, rawPhone, customer.name, customer.phoneNumber)
     }
 
     private fun <T> highestCursor(items: List<RemoteEnvelope<T>>): RemoteCursor? {

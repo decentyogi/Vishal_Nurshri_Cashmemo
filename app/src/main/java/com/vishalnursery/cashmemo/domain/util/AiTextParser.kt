@@ -81,8 +81,8 @@ object AiTextParser {
                     val mappedItems = (parsed.items ?: emptyList()).map { item ->
                         val orig = item.originalText.orEmpty().trim()
                         val trans = item.translatedName.orEmpty().trim().ifEmpty { orig }
-                        val q = item.quantity?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "1"
-                        val r = item.rate?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "0"
+                        val q = item.quantity?.takeIf { it.isFinite() }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "1"
+                        val r = item.rate?.takeIf { it.isFinite() }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "0"
                         AiExtractedItem(
                             originalText = orig,
                             translatedName = trans,
@@ -96,10 +96,10 @@ object AiTextParser {
                         customerName = parsed.customerName.orEmpty().trim(),
                         customerMobile = parsed.customerMobile.orEmpty().trim(),
                         customerAddress = parsed.customerAddress.orEmpty().trim(),
-                        discount = parsed.discount?.takeIf { it > 0.0 }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty(),
-                        taxPercentage = parsed.taxPercentage?.takeIf { it > 0.0 }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty(),
-                        previousDues = parsed.previousDues?.takeIf { it > 0.0 }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty(),
-                        paidAmount = parsed.paidAmount?.takeIf { it > 0.0 }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty(),
+                        discount = parsed.discount?.takeIf { it.isFinite() && it > 0.0 }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty(),
+                        taxPercentage = parsed.taxPercentage?.takeIf { it.isFinite() && it > 0.0 }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty(),
+                        previousDues = parsed.previousDues?.takeIf { it.isFinite() && it > 0.0 }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty(),
+                        paidAmount = parsed.paidAmount?.takeIf { it.isFinite() && it > 0.0 }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty(),
                         items = if (mappedItems.isNotEmpty()) mappedItems else listOf(AiExtractedItem()),
                         rawTranscription = text,
                         warnings = parsed.warnings.orEmpty().trim(),

@@ -627,11 +627,12 @@ class SyncController(
             else -> existingMeta?.numberState ?: NumberState.CONFIRMED.wireValue
         }
 
-        if (isConflictWithoutNumberChange && existingMeta != null) {
+        val conflictMeta = if (isConflictWithoutNumberChange) existingMeta else null
+        if (conflictMeta != null) {
             // Keep edits locally in Room until user assigns a free number via resolveConflict
             syncDao.upsertMeta(
-                existingMeta.copy(
-                    localUpdatedAt = maxOf(existingMeta.localUpdatedAt, timestamp)
+                conflictMeta.copy(
+                    localUpdatedAt = maxOf(conflictMeta.localUpdatedAt, timestamp)
                 )
             )
             return

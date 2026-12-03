@@ -755,8 +755,10 @@ class CashmemoRepository(
 
 internal fun escapeCsvCell(value: String): String {
     val formulaStarters = charArrayOf('=', '+', '-', '@', '\t', '\r')
-    val needsPrefix = value.firstOrNull() in formulaStarters ||
-        value.trimStart().firstOrNull() in formulaStarters
+    val first = value.firstOrNull()
+    val trimmedFirst = value.trimStart().firstOrNull()
+    val needsPrefix = (first != null && first in formulaStarters) ||
+        (trimmedFirst != null && trimmedFirst in formulaStarters)
     val safe = if (needsPrefix) "'$value" else value
     return "\"${safe.replace("\"", "\"\"")}\""
 }

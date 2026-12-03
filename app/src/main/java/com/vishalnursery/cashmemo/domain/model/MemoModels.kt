@@ -1,11 +1,12 @@
 package com.vishalnursery.cashmemo.domain.model
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 enum class MemoType(val wireValue: String, val label: String) {
     CASH("CASH", "Cash Memo"),
@@ -328,7 +329,7 @@ data class MemoCalculationResult(
             val cleanTaxRate = max(0.0, taxPercentage.finiteOrZero())
             val taxAmount = round2((taxableBase * cleanTaxRate) / 100.0)
             val grandTotal = round2(taxableBase + taxAmount)
-            val cleanPrevDues = max(0.0, previousDues.finiteOrZero())
+            val cleanPrevDues = round2(max(0.0, previousDues.finiteOrZero()))
             val totalPayable = round2(grandTotal + cleanPrevDues)
 
             val effectivePaid = if (hasCustomPayment) round2(max(0.0, paidAmount.finiteOrZero())) else totalPayable
@@ -410,4 +411,9 @@ enum class TodoFilter(val label: String) {
 
 fun Double.finiteOrZero(): Double = if (isFinite()) this else 0.0
 
-fun round2(value: Double): Double = if (value.isFinite()) (value * 100.0).roundToInt() / 100.0 else 0.0
+fun round2(value: Double): Double {
+    if (!value.isFinite()) return 0.0
+    if (value == 0.0) return 0.0
+    val rounded = BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).toDouble()
+    return if (rounded == 0.0) 0.0 else rounded
+}

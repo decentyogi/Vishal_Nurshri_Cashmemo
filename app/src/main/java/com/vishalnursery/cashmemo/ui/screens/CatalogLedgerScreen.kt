@@ -396,7 +396,10 @@ fun CatalogLedgerScreen(
     }
 
     // Camera & Gallery launchers
-    val photoFile = remember { File(context.cacheDir, "rate_list_capture.jpg") }
+    val photoFile = remember {
+        val scansDir = File(context.cacheDir, "scans").apply { mkdirs() }
+        File(scansDir, "rate_list_capture.jpg")
+    }
     val photoUri = remember {
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
     }
@@ -1803,8 +1806,8 @@ private fun PlantRateDialog(
 ) {
     val origName = initial?.name ?: ""
     val origCategory = initial?.category ?: ""
-    val origRetail = if ((initial?.retailPrice ?: 0.0) > 0.0) initial!!.retailPrice.toString() else ""
-    val origWholesale = if ((initial?.wholesalePrice ?: 0.0) > 0.0) initial!!.wholesalePrice.toString() else ""
+    val origRetail = initial?.retailPrice?.takeIf { it > 0.0 }?.toString() ?: ""
+    val origWholesale = initial?.wholesalePrice?.takeIf { it > 0.0 }?.toString() ?: ""
 
     var name by rememberSaveable(initial?.id, restoredDraft?.savedAtMs) {
         mutableStateOf(restoredDraft?.name ?: origName)
@@ -1832,7 +1835,7 @@ private fun PlantRateDialog(
     }
 
     fun requestDismiss() {
-        if (isDirty) {
+        if (isDirty || restoredDraft != null) {
             showDiscardConfirm = true
         } else {
             onDismiss()
@@ -2042,13 +2045,12 @@ private fun RateImportReviewDialog(
             withContext(Dispatchers.IO) {
                 runCatching {
                     val uri = Uri.parse(imageUri)
-                    val stream = context.contentResolver.openInputStream(uri)
-                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-                    val bmp = BitmapFactory.decodeStream(stream, null, opts)
-                    stream?.close()
-                    bmp
-                }.getOrNull()?.let { thumbnailBitmap = it }
-            }
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                        BitmapFactory.decodeStream(stream, null, opts)
+                    }
+                }.getOrNull()
+            }?.let { thumbnailBitmap = it }
         }
     }
 
@@ -2209,7 +2211,7 @@ private fun RateImportReviewDialog(
                 )
 
                 // Collapsible photo strip when image exists
-                if (thumbnailBitmap != null) {
+                thumbnailBitmap?.let { bmp ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = NurseryColors.PaperSurface,
@@ -2225,7 +2227,7 @@ private fun RateImportReviewDialog(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Image(
-                                    bitmap = thumbnailBitmap!!.asImageBitmap(),
+                                    bitmap = bmp.asImageBitmap(),
                                     contentDescription = "Original Scan Photo",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -2255,7 +2257,7 @@ private fun RateImportReviewDialog(
                             if (showLargePhoto) {
                                 Spacer(Modifier.height(8.dp))
                                 Image(
-                                    bitmap = thumbnailBitmap!!.asImageBitmap(),
+                                    bitmap = bmp.asImageBitmap(),
                                     contentDescription = "Full Photo Preview",
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
@@ -2624,10 +2626,10 @@ private fun RateImportReviewDialog(
 
 private suspend fun parsePlantRatesFromUri(context: Context, uri: Uri): List<ParsedRateRow> = withContext(Dispatchers.IO) {
     runCatching {
-        val stream = context.contentResolver.openInputStream(uri) ?: return@withContext emptyList()
-        val reader = BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
-        val rawText = reader.readText()
-        reader.close()
+        val rawText = context.contentResolver.openInputStream(uri)
+            ?.bufferedReader(Charsets.UTF_8)
+            ?.use { it.readText() }
+            ?: return@withContext emptyList()
 
         val text = rawText.removePrefix("\uFEFF").trim()
 
@@ -3095,7 +3097,7 @@ private fun CustomerFormDialog(
     }
 
     fun requestDismiss() {
-        if (isDirty) {
+        if (isDirty || restoredDraft != null) {
             showDiscardConfirm = true
         } else {
             onDismiss()
@@ -3176,9 +3178,7 @@ internal fun filterBillsForCustomer(customer: CustomerProfile, memos: List<CashM
     val cPhone = customer.phoneNumber.trim()
     val cName = customer.name.trim()
     return memos.filter { m ->
-        CustomerMatcher.matches(m.customerName, m.customerMobile, cName, cPhone) ||
-            (cPhone.isNotEmpty() && m.customerMobile.trim() == cPhone) ||
-            (cName.isNotEmpty() && m.customerName.trim().equals(cName, ignoreCase = true))
+        CustomerMatcher.matches(m.customerName, m.customerMobile, cName, cPhone)
     }.sortedByDescending { it.createdAt }
 }
 
@@ -3186,10 +3186,8 @@ internal fun filterPaymentsForCustomer(customer: CustomerProfile, payments: List
     val cPhone = customer.phoneNumber.trim()
     val cName = customer.name.trim()
     return payments.filter { p ->
-        p.customerId == customer.id ||
-            CustomerMatcher.matches(p.customerName, p.customerMobile, cName, cPhone) ||
-            (cPhone.isNotEmpty() && p.customerMobile.trim() == cPhone) ||
-            (cName.isNotEmpty() && p.customerName.trim().equals(cName, ignoreCase = true))
+        (customer.id.isNotBlank() && p.customerId == customer.id) ||
+            CustomerMatcher.matches(p.customerName, p.customerMobile, cName, cPhone)
     }.sortedByDescending { it.createdAt }
 }
 
@@ -3511,7 +3509,7 @@ private fun SettleDueDialog(
                 enabled = isValid,
                 colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.BotanicalGreen)
             ) {
-                Text("Receive Payment", maxLines = 1, softWrap = false)
+                Text("Receive Payment", maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         },
         dismissButton = {

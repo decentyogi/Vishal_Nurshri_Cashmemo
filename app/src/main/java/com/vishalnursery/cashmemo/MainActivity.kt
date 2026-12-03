@@ -42,7 +42,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vishalnursery.cashmemo.data.local.AppearancePreferencesStore
 import com.vishalnursery.cashmemo.data.local.DraftStore
@@ -77,6 +77,7 @@ import com.vishalnursery.cashmemo.ui.components.TakenNumberDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import com.vishalnursery.cashmemo.ui.screens.CatalogLedgerScreen
 import com.vishalnursery.cashmemo.ui.screens.HistoryDashboardScreen
 import com.vishalnursery.cashmemo.ui.screens.NotesScreen
@@ -99,8 +100,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as CashmemoApplication
         setContent {
-            val appearance by app.appearancePreferencesStore.appearanceState.collectAsState()
-            val activeFontDescriptor by app.appearancePreferencesStore.activeFontDescriptor.collectAsState()
+            val appearance by app.appearancePreferencesStore.appearanceState.collectAsStateWithLifecycle()
+            val activeFontDescriptor by app.appearancePreferencesStore.activeFontDescriptor.collectAsStateWithLifecycle()
             CashmemoTheme(
                 appearance = appearance,
                 activeFontDescriptor = activeFontDescriptor
@@ -110,7 +111,8 @@ class MainActivity : ComponentActivity() {
                         repository = app.repository,
                         geminiService = app.geminiVisionService,
                         syncController = app.syncController,
-                        draftStore = app.draftStore
+                        draftStore = app.draftStore,
+                        updaterStore = app.updaterPreferencesStore
                     )
                 )
                 val notesViewModel: NotesViewModel = viewModel(
@@ -137,14 +139,14 @@ fun CashmemoAppRoot(
     updaterStore: UpdaterPreferencesStore,
     draftStore: DraftStore
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val notesUiState by notesViewModel.uiState.collectAsState()
-    val appearance by appearanceStore.appearanceState.collectAsState()
-    val activeFontDescriptor by appearanceStore.activeFontDescriptor.collectAsState()
-    val catalogEntries by appearanceStore.catalogEntries.collectAsState()
-    val downloadedFontIds by appearanceStore.downloadedFontIds.collectAsState()
-    val downloadStates by appearanceStore.downloadStates.collectAsState()
-    val downloadedStats by appearanceStore.downloadedStats.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val notesUiState by notesViewModel.uiState.collectAsStateWithLifecycle()
+    val appearance by appearanceStore.appearanceState.collectAsStateWithLifecycle()
+    val activeFontDescriptor by appearanceStore.activeFontDescriptor.collectAsStateWithLifecycle()
+    val catalogEntries by appearanceStore.catalogEntries.collectAsStateWithLifecycle()
+    val downloadedFontIds by appearanceStore.downloadedFontIds.collectAsStateWithLifecycle()
+    val downloadStates by appearanceStore.downloadStates.collectAsStateWithLifecycle()
+    val downloadedStats by appearanceStore.downloadedStats.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val bottomOverlayInset = remember { mutableStateOf(0.dp) }
@@ -152,10 +154,10 @@ fun CashmemoAppRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
     var pendingPlayProtectApkPath by rememberSaveable { mutableStateOf<String?>(null) }
 
-    DisposableEffect(lifecycleOwner, draftStore) {
+    DisposableEffect(lifecycleOwner, notesViewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                draftStore.flushAllBlocking()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notesViewModel.refreshToday()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -201,6 +203,7 @@ fun CashmemoAppRoot(
                             subject = "${prefix}_${event.memo.memoNumber}"
                         )
                     }.onFailure { err ->
+                        if (err is CancellationException) throw err
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar("JPEG export failed: ${err.localizedMessage}", duration = SnackbarDuration.Short)
                     }
@@ -217,6 +220,7 @@ fun CashmemoAppRoot(
                             subject = "${prefix}_${event.memo.memoNumber}.pdf"
                         )
                     }.onFailure { err ->
+                        if (err is CancellationException) throw err
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar("PDF export failed: ${err.localizedMessage}", duration = SnackbarDuration.Short)
                     }
@@ -230,8 +234,9 @@ fun CashmemoAppRoot(
                 is UiEvent.RequestApkInstall -> {
                     if (updaterStore.shouldShowPlayProtectNotice()) {
                         pendingPlayProtectApkPath = event.apkFile.absolutePath
-                    } else {
-                        UpdateChecker.installApk(context, event.apkFile)
+                    } else if (!UpdateChecker.installApk(context, event.apkFile)) {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar("No app found to install APK.", duration = SnackbarDuration.Short)
                     }
                 }
             }
@@ -252,11 +257,11 @@ fun CashmemoAppRoot(
         }
 
         // Non-blocking Startup Update Dialog
-        if (uiState.showStartupUpdateDialog && uiState.startupUpdateInfo != null) {
-            val info = uiState.startupUpdateInfo!!
+        val startupInfo = uiState.startupUpdateInfo
+        if (uiState.showStartupUpdateDialog && startupInfo != null) {
             AlertDialog(
-                onDismissRequest = viewModel::dismissStartupUpdateDialog,
-                title = { Text("Update Available: v${info.version}") },
+                onDismissRequest = { viewModel.dismissStartupUpdateDialog(startupInfo.version) },
+                title = { Text("Update Available: v${startupInfo.version}") },
                 text = {
                     Text("A newer version of Vishal Nursery Cashmemo is available. Do you want to download and install the update now?")
                 },
@@ -264,7 +269,7 @@ fun CashmemoAppRoot(
                     Button(
                         onClick = {
                             viewModel.dismissStartupUpdateDialog()
-                            viewModel.startDownloadAndInstall(context, info)
+                            viewModel.startDownloadAndInstall(context, startupInfo)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.BotanicalGreen)
                     ) {
@@ -272,7 +277,7 @@ fun CashmemoAppRoot(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = viewModel::dismissStartupUpdateDialog) {
+                    TextButton(onClick = { viewModel.dismissStartupUpdateDialog(startupInfo.version) }) {
                         Text("Later")
                     }
                 }
@@ -287,7 +292,12 @@ fun CashmemoAppRoot(
                         updaterStore.setDontShowPlayProtectNotice(true)
                     }
                     pendingPlayProtectApkPath = null
-                    UpdateChecker.installApk(context, java.io.File(apkPath))
+                    if (!UpdateChecker.installApk(context, java.io.File(apkPath))) {
+                        scope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar("No app found to install APK.", duration = SnackbarDuration.Short)
+                        }
+                    }
                 },
                 onCancel = {
                     pendingPlayProtectApkPath = null

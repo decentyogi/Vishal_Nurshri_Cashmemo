@@ -340,7 +340,7 @@ fun UpiQrDialog(
                     }
                     IconButton(
                         onClick = requestDismiss,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
                             Icons.Default.Close,
@@ -377,8 +377,8 @@ fun UpiQrDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (activeTab == 0) FontWeight.Bold else FontWeight.Medium,
                                 color = if (activeTab == 0) Color.White else NurseryColors.Maroon,
-                                maxLines = 1,
-                                softWrap = false,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -396,8 +396,8 @@ fun UpiQrDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (activeTab == 1) FontWeight.Bold else FontWeight.Medium,
                                 color = if (activeTab == 1) Color.White else NurseryColors.Maroon,
-                                maxLines = 1,
-                                softWrap = false,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -485,8 +485,8 @@ fun UpiQrDialog(
                                 text = "Full Screen",
                                 color = NurseryColors.Maroon,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Button(
@@ -515,8 +515,8 @@ fun UpiQrDialog(
                             Text(
                                 text = "Save / Share",
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

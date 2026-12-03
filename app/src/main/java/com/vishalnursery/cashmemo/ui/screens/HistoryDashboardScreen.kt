@@ -398,10 +398,15 @@ fun HistoryDashboardScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
+                            val iconTargetSize = if (LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD) {
+                                CompactTokens.ScaledIconButtonSize
+                            } else {
+                                36.dp
+                            }
                             if (searchQuery.isNotBlank()) {
                                 IconButton(
                                     onClick = { onSearchQueryChange("") },
-                                    modifier = Modifier.size(30.dp)
+                                    modifier = Modifier.size(iconTargetSize)
                                 ) {
                                     Icon(
                                         Icons.Default.Close,
@@ -413,7 +418,7 @@ fun HistoryDashboardScreen(
                             }
                             IconButton(
                                 onClick = { showDatePicker = true },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(iconTargetSize)
                             ) {
                                 Icon(
                                     Icons.Default.CalendarMonth,
@@ -961,7 +966,7 @@ private fun MemoHistoryCard(
                         Text(
                             text = if (memo.isSynced) "Synced" else "Offline",
                             fontSize = 10.sp,
-                            color = if (memo.isSynced) NurseryColors.BotanicalGreen else Color.Gray,
+                            color = if (memo.isSynced) NurseryColors.BotanicalGreen else NurseryColors.MutedInk,
                             maxLines = 1,
                             softWrap = false
                         )

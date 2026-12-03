@@ -10,6 +10,7 @@ import com.vishalnursery.cashmemo.data.local.EditorDraft
 import com.vishalnursery.cashmemo.data.local.NavigationDraft
 import com.vishalnursery.cashmemo.data.local.RateImportDialogDraft
 import com.vishalnursery.cashmemo.data.local.ScannerDialogDraft
+import com.vishalnursery.cashmemo.data.local.UpdaterPreferencesStore
 import com.vishalnursery.cashmemo.data.ocr.GeminiVisionService
 import com.vishalnursery.cashmemo.data.repository.CashmemoRepository
 import com.vishalnursery.cashmemo.data.repository.PlantRateImportPolicy
@@ -68,12 +69,14 @@ import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
 
 class CashmemoViewModel(
     private val repository: CashmemoRepository,
     private val geminiService: GeminiVisionService,
     private val syncController: SyncController? = null,
-    val draftStore: DraftStore? = null
+    val draftStore: DraftStore? = null,
+    private val updaterStore: UpdaterPreferencesStore? = null
 ) : ViewModel() {
 
     private val searchQueryFlow = MutableStateFlow("")
@@ -461,6 +464,10 @@ class CashmemoViewModel(
         runCatching {
             when (val res = UpdateChecker.checkForUpdate()) {
                 is UpdateCheckResult.Available -> {
+                    val dismissed = updaterStore?.getDismissedUpdateVersion().orEmpty()
+                    if (dismissed.isNotBlank() && dismissed == res.version.trim()) {
+                        return
+                    }
                     _uiState.update {
                         it.copy(
                             showStartupUpdateDialog = true,
@@ -535,6 +542,7 @@ class CashmemoViewModel(
                 _uiState.update { it.copy(updateState = UpdateState.ReadyToInstall(apkFile)) }
                 _events.emit(UiEvent.RequestApkInstall(apkFile))
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 _uiState.update {
                     it.copy(
                         updateState = UpdateState.Error(
@@ -558,7 +566,10 @@ class CashmemoViewModel(
         _uiState.update { it.copy(updateState = UpdateState.Idle) }
     }
 
-    fun dismissStartupUpdateDialog() {
+    fun dismissStartupUpdateDialog(persistDismissedVersion: String? = null) {
+        if (!persistDismissedVersion.isNullOrBlank()) {
+            updaterStore?.setDismissedUpdateVersion(persistDismissedVersion)
+        }
         _uiState.update { it.copy(showStartupUpdateDialog = false) }
     }
 
@@ -679,6 +690,7 @@ class CashmemoViewModel(
     }
 
     private fun runGeminiScan(uri: Uri, settings: BusinessSettings) {
+        if (_uiState.value.scanner.isProcessingOcr) return
         _uiState.update {
             it.copy(
                 scanner = it.scanner.copy(
@@ -725,6 +737,7 @@ class CashmemoViewModel(
                 persistScannerDraft()
                 _events.emit(UiEvent.ShowMessage("AI extracted ${preview.items.size} item(s). Review & confirm!"))
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 val errorMsg = mapGeminiError(err)
                 _uiState.update {
                     it.copy(
@@ -1061,10 +1074,7 @@ class CashmemoViewModel(
         val memos = _uiState.value.allMemos
         val matchedMemo = memos
             .filter { m -> excludeMemoId == null || m.id != excludeMemoId }
-            .filter { m ->
-                (cleanPhone.isNotEmpty() && m.customerMobile.trim() == cleanPhone) ||
-                    (cleanName.isNotEmpty() && m.customerName.trim().equals(cleanName, ignoreCase = true))
-            }
+            .filter { m -> CustomerMatcher.matches(m.customerName, m.customerMobile, cleanName, cleanPhone) }
             .maxByOrNull { it.createdAt }
 
         return matchedMemo?.isWholesale
@@ -1654,19 +1664,24 @@ class CashmemoViewModel(
                 }
                 PendingEditorAction.SAVE_ONLY, PendingEditorAction.SAVE_AND_PRINT -> {
                     val printAfterSave = action == PendingEditorAction.SAVE_AND_PRINT
+                    _uiState.update { it.copy(editor = it.editor.copy(isSavingMemo = true)) }
                     viewModelScope.launch {
-                        repository.saveMemo(memo, linkedOrderId = linkedOrderId)
-                            .onSuccess { saved ->
-                                val label = if (saved.isOrder) "Order" else "Memo"
-                                _events.emit(UiEvent.ShowMessage("$label #${saved.memoNumber} saved successfully"))
-                                if (printAfterSave) {
-                                    _events.emit(UiEvent.TriggerPrint(saved, settings))
+                        try {
+                            repository.saveMemo(memo, linkedOrderId = linkedOrderId)
+                                .onSuccess { saved ->
+                                    val label = if (saved.isOrder) "Order" else "Memo"
+                                    _events.emit(UiEvent.ShowMessage("$label #${saved.memoNumber} saved successfully"))
+                                    if (printAfterSave) {
+                                        _events.emit(UiEvent.TriggerPrint(saved, settings))
+                                    }
+                                    resetEditorAndNavigateToHistory(saved, settings)
                                 }
-                                resetEditorAndNavigateToHistory(saved, settings)
-                            }
-                            .onFailure { err ->
-                                _events.emit(UiEvent.ShowMessage("Failed to save: ${err.localizedMessage}"))
-                            }
+                                .onFailure { err ->
+                                    _events.emit(UiEvent.ShowMessage("Failed to save: ${err.localizedMessage}"))
+                                }
+                        } finally {
+                            _uiState.update { it.copy(editor = it.editor.copy(isSavingMemo = false)) }
+                        }
                     }
                 }
             }
@@ -2310,6 +2325,7 @@ class CashmemoViewModel(
     // --- Plant Rate Scanning & AI Paste (Part 5) ---
 
     fun scanRateListImage(uri: Uri) {
+        if (_uiState.value.rateScan.isScanning) return
         val settings = _uiState.value.settings
         if (settings.scanEngine == ScanEngine.OTHER_AI) {
             openRatePaste(uri.toString())
@@ -2367,6 +2383,7 @@ class CashmemoViewModel(
                     _events.emit(UiEvent.ShowMessage("Gemini found ${rows.size} plants. Check the prices before saving."))
                 }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 _uiState.update {
                     it.copy(
                         rateScan = it.rateScan.copy(
@@ -2855,11 +2872,12 @@ class CashmemoViewModel(
         private val repository: CashmemoRepository,
         private val geminiService: GeminiVisionService,
         private val syncController: SyncController? = null,
-        private val draftStore: DraftStore? = null
+        private val draftStore: DraftStore? = null,
+        private val updaterStore: UpdaterPreferencesStore? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return CashmemoViewModel(repository, geminiService, syncController, draftStore) as T
+            return CashmemoViewModel(repository, geminiService, syncController, draftStore, updaterStore) as T
         }
     }
 }

@@ -6,6 +6,7 @@
 
 package com.vishalnursery.cashmemo.ui.screens
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -405,8 +406,18 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()?.let(onImportJsonBackup)
+                context.contentResolver.openInputStream(uri)
+                    ?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText() }
+                    ?: error("Could not read selected file")
+            }.onSuccess(onImportJsonBackup)
+                .onFailure { err ->
+                    Toast.makeText(
+                        context,
+                        "Could not read backup file: ${err.localizedMessage ?: "Unknown error"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
         }
     }
 

@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path
-        name="scan_cache"
-        path="." />
+        name="scans"
+        path="scans/" />
+    <cache-path
+        name="updates"
+        path="updates/" />
     <files-path
         name="exports"
         path="exports/" />

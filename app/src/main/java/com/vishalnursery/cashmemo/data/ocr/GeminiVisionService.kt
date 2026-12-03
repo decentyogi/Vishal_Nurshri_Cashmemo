@@ -8,6 +8,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
 import com.google.gson.Gson
+import com.google.gson.JsonSyntaxException
 import com.google.gson.annotations.SerializedName
 import com.vishalnursery.cashmemo.domain.model.AiExtractedItem
 import com.vishalnursery.cashmemo.domain.model.AiScanPreview
@@ -26,6 +27,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.max
 
 /**
@@ -124,18 +126,24 @@ class GeminiVisionService(private val context: Context) {
             val (rawJsonText, usedModel) = tryModelWithAutoFallback(cleanKey, initialModel, base64Jpeg, prompt)
             val cleanJson = stripCodeFences(rawJsonText)
 
-            val dto = gson.fromJson(cleanJson, GeminiExtractionDto::class.java)
-                ?: error("Gemini returned empty structured output.")
+            val dto = try {
+                gson.fromJson(cleanJson, GeminiExtractionDto::class.java)
+            } catch (e: JsonSyntaxException) {
+                error("Gemini returned unreadable structured data. Please retry or use another AI.")
+            } ?: error("Gemini returned empty structured output.")
 
-            val mappedItems = (dto.items ?: emptyList()).map { item ->
-                val orig = item.originalText.orEmpty().trim()
-                val trans = item.translatedName.orEmpty().trim().ifEmpty { orig }
-                AiExtractedItem(
-                    originalText = orig,
-                    translatedName = trans,
-                    quantity = formatNum(item.quantity ?: 1.0, defaultText = "1"),
-                    rate = formatNum(item.rate ?: 0.0, defaultText = "0")
-                )
+            val mappedItems = dto.items.orEmpty().mapNotNull { item ->
+                @Suppress("SENSELESS_COMPARISON")
+                if (item == null) null else {
+                    val orig = item.originalText.orEmpty().trim()
+                    val trans = item.translatedName.orEmpty().trim().ifEmpty { orig }
+                    AiExtractedItem(
+                        originalText = orig,
+                        translatedName = trans,
+                        quantity = formatNum(item.quantity ?: 1.0, defaultText = "1"),
+                        rate = formatNum(item.rate ?: 0.0, defaultText = "0")
+                    )
+                }
             }
 
             AiScanPreview(
@@ -144,17 +152,17 @@ class GeminiVisionService(private val context: Context) {
                 customerName = dto.customerName.orEmpty().trim(),
                 customerMobile = dto.customerMobile.orEmpty().trim(),
                 customerAddress = dto.customerAddress.orEmpty().trim(),
-                discount = dto.discount?.takeIf { it > 0.0 }?.let { formatNum(it) }.orEmpty(),
-                taxPercentage = dto.taxPercentage?.takeIf { it > 0.0 }?.let { formatNum(it) }.orEmpty(),
-                previousDues = dto.previousDues?.takeIf { it > 0.0 }?.let { formatNum(it) }.orEmpty(),
-                paidAmount = dto.paidAmount?.takeIf { it > 0.0 }?.let { formatNum(it) }.orEmpty(),
+                discount = dto.discount?.takeIf { it.isFinite() && it > 0.0 }?.let { formatNum(it) }.orEmpty(),
+                taxPercentage = dto.taxPercentage?.takeIf { it.isFinite() && it > 0.0 }?.let { formatNum(it) }.orEmpty(),
+                previousDues = dto.previousDues?.takeIf { it.isFinite() && it > 0.0 }?.let { formatNum(it) }.orEmpty(),
+                paidAmount = dto.paidAmount?.takeIf { it.isFinite() && it > 0.0 }?.let { formatNum(it) }.orEmpty(),
                 items = if (mappedItems.isNotEmpty()) mappedItems else listOf(AiExtractedItem()),
                 rawTranscription = dto.rawTranscription.orEmpty().trim(),
                 warnings = dto.warnings.orEmpty().trim(),
                 modelUsed = usedModel,
                 sourceImageUri = uri.toString()
             )
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     suspend fun analyzeRateList(
@@ -173,7 +181,7 @@ class GeminiVisionService(private val context: Context) {
 
             val (rawText, _) = tryModelWithAutoFallback(cleanKey, initialModel, base64Jpeg, prompt, isJson = false)
             AiTextParser.parseRateList(rawText)
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     private fun tryModelWithAutoFallback(
@@ -255,14 +263,36 @@ class GeminiVisionService(private val context: Context) {
             if (!response.isSuccessful) {
                 error(extractApiErrorMessage(response.code, respBody))
             }
+            extractCandidateTextFromResponse(respBody)
+        }
+    }.onFailure { if (it is CancellationException) throw it }
+
+    internal companion object {
+        fun extractCandidateTextFromResponse(respBody: String): String {
             val root = JSONObject(respBody)
+            val promptFeedback = root.optJSONObject("promptFeedback")
+            val blockReason = promptFeedback?.optString("blockReason", "").orEmpty().trim()
+            if (blockReason.isNotEmpty()) {
+                error("Gemini blocked this image ($blockReason). Try retaking the photo or another AI.")
+            }
             val candidates = root.optJSONArray("candidates")
                 ?: error("Gemini returned no candidates.")
             if (candidates.length() == 0) error("Empty response from Gemini.")
-            val parts = candidates.getJSONObject(0)
-                .getJSONObject("content")
-                .getJSONArray("parts")
-            parts.getJSONObject(0).getString("text")
+            val first = candidates.optJSONObject(0) ?: error("Empty response from Gemini.")
+            val content = first.optJSONObject("content")
+            if (content == null) {
+                val finishReason = first.optString("finishReason", "").trim()
+                if (finishReason.isNotEmpty()) {
+                    error("Gemini could not extract text ($finishReason). Try retaking the photo or another AI.")
+                }
+                error("Empty response from Gemini.")
+            }
+            val parts = content.optJSONArray("parts") ?: error("Empty response from Gemini.")
+            for (i in 0 until parts.length()) {
+                val text = parts.optJSONObject(i)?.optString("text", "").orEmpty()
+                if (text.isNotBlank()) return text
+            }
+            error("Empty response from Gemini.")
         }
     }
 

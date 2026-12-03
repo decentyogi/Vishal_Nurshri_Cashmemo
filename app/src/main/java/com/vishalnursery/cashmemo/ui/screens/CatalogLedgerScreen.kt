@@ -396,7 +396,10 @@ fun CatalogLedgerScreen(
     }
 
     // Camera & Gallery launchers
-    val photoFile = remember { File(context.cacheDir, "rate_list_capture.jpg") }
+    val photoFile = remember {
+        val scansDir = File(context.cacheDir, "scans").apply { mkdirs() }
+        File(scansDir, "rate_list_capture.jpg")
+    }
     val photoUri = remember {
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
     }

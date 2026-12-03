@@ -521,7 +521,8 @@ private fun shareImageAndPromptToAi(context: Context, imageUriString: String?, p
     if (imageUriString.isNullOrBlank()) return
     runCatching {
         val uri = Uri.parse(imageUriString)
-        val cacheFile = File(context.cacheDir, "ai_prompt_image.jpg")
+        val scansDir = File(context.cacheDir, "scans").apply { mkdirs() }
+        val cacheFile = File(scansDir, "ai_prompt_image.jpg")
 
         context.contentResolver.openInputStream(uri)?.use { input ->
             val bitmap = BitmapFactory.decodeStream(input)

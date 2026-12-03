@@ -558,7 +558,7 @@ fun ScannerScreen(
                 if (!hasCameraPermission) {
                     permissionLauncher.launch(Manifest.permission.CAMERA)
                 } else {
-                    val photoFile = File(context.cacheDir, "scan_${System.currentTimeMillis()}.jpg")
+                    val photoFile = createScanCacheFile(context.cacheDir)
                     val outputOptions = ImageCapture.OutputFileOptions.Builder(photoFile).build()
                     imageCapture.takePicture(
                         outputOptions,
@@ -1335,4 +1335,31 @@ private fun AiReviewEditDialog(
             }
         }
     }
+}
+
+/**
+ * Allocates a temporary camera capture file under `cacheDir/scans/` while pruning
+ * stale `scan_*.jpg` files beyond [maxAgeMs] or [maxKeep] recent captures.
+ */
+internal fun createScanCacheFile(
+    cacheDir: File,
+    nowMs: Long = System.currentTimeMillis(),
+    maxAgeMs: Long = 24L * 60L * 60L * 1000L,
+    maxKeep: Int = 5
+): File {
+    val scansDir = File(cacheDir, "scans").apply { mkdirs() }
+    val pruneDir = { dir: File, keepLimit: Int ->
+        val existing = dir.listFiles { f ->
+            f.isFile && f.name.startsWith("scan_") && f.name.endsWith(".jpg")
+        }?.sortedByDescending { it.lastModified() }.orEmpty()
+        existing.forEachIndexed { idx, file ->
+            if (idx >= keepLimit || (nowMs - file.lastModified()) > maxAgeMs) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+    // Also clean up any legacy scan_*.jpg files left directly under cacheDir root.
+    pruneDir(cacheDir, 0)
+    pruneDir(scansDir, (maxKeep - 1).coerceAtLeast(0))
+    return File(scansDir, "scan_${nowMs}.jpg")
 }

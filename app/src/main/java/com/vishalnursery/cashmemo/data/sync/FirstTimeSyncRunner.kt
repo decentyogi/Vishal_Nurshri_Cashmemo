@@ -8,6 +8,8 @@ import com.vishalnursery.cashmemo.data.local.entity.SyncMetaEntity
 import com.vishalnursery.cashmemo.data.repository.SyncManager
 import com.vishalnursery.cashmemo.data.repository.toDomain
 import com.vishalnursery.cashmemo.data.repository.toDto
+import com.vishalnursery.cashmemo.data.repository.toEntity
+import com.vishalnursery.cashmemo.data.repository.toItemEntities
 import com.vishalnursery.cashmemo.domain.model.CashMemo
 import com.vishalnursery.cashmemo.domain.sync.BulkWriteOp
 import com.vishalnursery.cashmemo.domain.sync.CollectionCounts
@@ -319,36 +321,80 @@ class FirstTimeSyncRunner(
         val matchedLocalTodoIds = hashSetOf<String>()
 
         var mergedDuplicatesCount = 0
+        val matchedLocalNewerUpserts = mutableListOf<Triple<SyncEntityType, String, Long>>()
 
         // Deduplicate content-matching legacy records before applying remote envelopes
         database.withTransaction {
-            remoteBills.filter { !it.deleted && it.data != null }.forEach { env ->
-                val match = LegacyRecordMatcher.findMatchingBill(env.data!!, localBills)
+            remoteBills.filter { !it.deleted }.forEach { env ->
+                val data = env.data ?: return@forEach
+                val match = LegacyRecordMatcher.findMatchingBill(data, localBills)
                 if (match != null) {
                     matchedLocalBillIds += match.id
+                    val localTs = maxOf(match.updatedAt, match.createdAt)
+                    val localWins = !LwwResolver.shouldRemoteWin(
+                        localUpdatedAt = localTs,
+                        localDeviceId = deviceId,
+                        remoteUpdatedAt = env.updatedAt,
+                        remoteDeviceId = env.deviceId
+                    )
                     if (match.id != env.id) {
+                        if (localWins) {
+                            val migrated = match.copy(id = env.id, updatedAt = localTs)
+                            memoDao.upsertMemoWithItems(migrated.toEntity(), migrated.toItemEntities())
+                            matchedLocalNewerUpserts += Triple(SyncEntityType.BILL, env.id, localTs)
+                        }
                         memoDao.deleteMemoById(match.id)
                         mergedDuplicatesCount++
+                    } else if (localWins && localTs > env.updatedAt) {
+                        matchedLocalNewerUpserts += Triple(SyncEntityType.BILL, env.id, localTs)
                     }
                 }
             }
-            remoteCustomers.filter { !it.deleted && it.data != null }.forEach { env ->
-                val match = LegacyRecordMatcher.findMatchingCustomer(env.data!!, localCustomers)
+            remoteCustomers.filter { !it.deleted }.forEach { env ->
+                val data = env.data ?: return@forEach
+                val match = LegacyRecordMatcher.findMatchingCustomer(data, localCustomers)
                 if (match != null) {
                     matchedLocalCustomerIds += match.id
+                    val localTs = maxOf(match.lastTransactionAt, match.createdAt)
+                    val localWins = !LwwResolver.shouldRemoteWin(
+                        localUpdatedAt = localTs,
+                        localDeviceId = deviceId,
+                        remoteUpdatedAt = env.updatedAt,
+                        remoteDeviceId = env.deviceId
+                    )
                     if (match.id != env.id) {
+                        if (localWins) {
+                            customerDao.upsertCustomer(match.copy(id = env.id).toEntity())
+                            matchedLocalNewerUpserts += Triple(SyncEntityType.CUSTOMER, env.id, localTs)
+                        }
                         customerDao.deleteCustomerById(match.id)
                         mergedDuplicatesCount++
+                    } else if (localWins && localTs > env.updatedAt) {
+                        matchedLocalNewerUpserts += Triple(SyncEntityType.CUSTOMER, env.id, localTs)
                     }
                 }
             }
-            remoteRates.filter { !it.deleted && it.data != null }.forEach { env ->
-                val match = LegacyRecordMatcher.findMatchingPlantRate(env.data!!, localRates)
+            remoteRates.filter { !it.deleted }.forEach { env ->
+                val data = env.data ?: return@forEach
+                val match = LegacyRecordMatcher.findMatchingPlantRate(data, localRates)
                 if (match != null) {
                     matchedLocalRateIds += match.id
+                    val localTs = match.updatedAt
+                    val localWins = !LwwResolver.shouldRemoteWin(
+                        localUpdatedAt = localTs,
+                        localDeviceId = deviceId,
+                        remoteUpdatedAt = env.updatedAt,
+                        remoteDeviceId = env.deviceId
+                    )
                     if (match.id != env.id) {
+                        if (localWins) {
+                            rateDao.upsertRate(match.copy(id = env.id).toEntity())
+                            matchedLocalNewerUpserts += Triple(SyncEntityType.PLANT_RATE, env.id, localTs)
+                        }
                         rateDao.deleteRateById(match.id)
                         mergedDuplicatesCount++
+                    } else if (localWins && localTs > env.updatedAt) {
+                        matchedLocalNewerUpserts += Triple(SyncEntityType.PLANT_RATE, env.id, localTs)
                     }
                 }
             }
@@ -358,11 +404,23 @@ class FirstTimeSyncRunner(
             }
             remoteNotes.filter { !it.deleted && it.data != null }.forEach { env ->
                 val match = localNotes.firstOrNull { it.id == env.id }
-                if (match != null) matchedLocalNoteIds += match.id
+                if (match != null) {
+                    matchedLocalNoteIds += match.id
+                    val localTs = maxOf(match.updatedAt, match.createdAt)
+                    if (localTs > env.updatedAt && !LwwResolver.shouldRemoteWin(localTs, deviceId, env.updatedAt, env.deviceId)) {
+                        matchedLocalNewerUpserts += Triple(SyncEntityType.NOTE, env.id, localTs)
+                    }
+                }
             }
             remoteTodos.filter { !it.deleted && it.data != null }.forEach { env ->
                 val match = localTodos.firstOrNull { it.id == env.id }
-                if (match != null) matchedLocalTodoIds += match.id
+                if (match != null) {
+                    matchedLocalTodoIds += match.id
+                    val localTs = maxOf(match.updatedAt, match.createdAt)
+                    if (localTs > env.updatedAt && !LwwResolver.shouldRemoteWin(localTs, deviceId, env.updatedAt, env.deviceId)) {
+                        matchedLocalNewerUpserts += Triple(SyncEntityType.TODO, env.id, localTs)
+                    }
+                }
             }
         }
 
@@ -476,6 +534,18 @@ class FirstTimeSyncRunner(
                     entityId = t.id,
                     op = SyncOp.UPSERT.wireValue,
                     updatedAt = ts,
+                    numberState = NumberState.CONFIRMED.wireValue,
+                    deleted = false
+                )
+                queuedLocalCount++
+            }
+
+            matchedLocalNewerUpserts.forEach { (entityType, entityId, ts) ->
+                syncDao.enqueueOutboxAndBumpMeta(
+                    entityType = entityType.wireName,
+                    entityId = entityId,
+                    op = SyncOp.UPSERT.wireValue,
+                    updatedAt = maxOf(ts, now),
                     numberState = NumberState.CONFIRMED.wireValue,
                     deleted = false
                 )

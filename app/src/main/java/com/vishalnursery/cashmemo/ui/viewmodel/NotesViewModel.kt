@@ -36,6 +36,7 @@ class NotesViewModel(
 
     private val searchQueryFlow = MutableStateFlow("")
     private val todoFilterFlow = MutableStateFlow(TodoFilter.ALL)
+    private val todayEpochDayFlow = MutableStateFlow(DateUtils.todayEpochDay())
 
     private val _uiState = MutableStateFlow(NotesUiState())
     val uiState: StateFlow<NotesUiState> = _uiState.asStateFlow()
@@ -43,16 +44,23 @@ class NotesViewModel(
     private val _messages = MutableSharedFlow<String>()
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    fun refreshToday() {
+        val today = DateUtils.todayEpochDay()
+        if (todayEpochDayFlow.value != today) {
+            todayEpochDayFlow.value = today
+        }
+    }
+
     init {
         viewModelScope.launch {
             combine(
                 repository.notesFlow,
                 repository.todosFlow,
                 searchQueryFlow,
-                todoFilterFlow
-            ) { allNotes, allTodos, query, filter ->
+                todoFilterFlow,
+                todayEpochDayFlow
+            ) { allNotes, allTodos, query, filter, todayDay ->
                 val q = query.trim().lowercase()
-                val todayDay = DateUtils.todayEpochDay()
 
                 val filteredNotes = if (q.isEmpty()) {
                     allNotes

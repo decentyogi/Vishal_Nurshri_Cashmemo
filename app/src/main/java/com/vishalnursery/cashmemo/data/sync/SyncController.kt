@@ -65,6 +65,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Central coordinator for Firebase Cloud Sync + offline outbox + ticket-booking numbering.
@@ -104,6 +105,7 @@ class SyncController(
     private val initialized = AtomicBoolean(false)
     private val flushMutex = Mutex()
     private val listenerMutex = Mutex()
+    private val listenerLock = Any()
     private val isForeground = MutableStateFlow(false)
     private val fatalSyncError = MutableStateFlow<String?>(null)
 
@@ -514,6 +516,8 @@ class SyncController(
                     saveProvisionalOffline(memo, series, mode, now)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (!FirestoreRemoteStore.isTransientError(e)) {
                 val msg = FirestoreRemoteStore.mapFirestoreError(e)
@@ -623,10 +627,10 @@ class SyncController(
             else -> existingMeta?.numberState ?: NumberState.CONFIRMED.wireValue
         }
 
-        if (isConflictWithoutNumberChange) {
+        if (isConflictWithoutNumberChange && existingMeta != null) {
             // Keep edits locally in Room until user assigns a free number via resolveConflict
             syncDao.upsertMeta(
-                existingMeta!!.copy(
+                existingMeta.copy(
                     localUpdatedAt = maxOf(existingMeta.localUpdatedAt, timestamp)
                 )
             )
@@ -794,8 +798,9 @@ class SyncController(
             return
         }
 
-        if (fatalSyncError.value != null) {
-            _status.value = SyncStatus.NeedsAttention(fatalSyncError.value!!)
+        val fatalErr = fatalSyncError.value
+        if (fatalErr != null) {
+            _status.value = SyncStatus.NeedsAttention(fatalErr)
             return
         }
 
@@ -803,12 +808,16 @@ class SyncController(
         flushOutboxInternal()
     }
 
-    private suspend fun attachListenersLocked() {
-        if (listenerHandle != null) return
-        if (!canActOnline()) return
+    private suspend fun attachListenersLocked() = listenerMutex.withLock {
+        val hasHandle = synchronized(listenerLock) { listenerHandle != null }
+        if (hasHandle || !isForeground.value) return@withLock
+        if (!canActOnline()) return@withLock
         _status.value = SyncStatus.Connecting
         val cursors = preferences.getAllCursors()
-        listenerHandle = remoteStore.startForegroundListeners(
+        if (!isForeground.value || !preferences.isSyncEnabled() || fatalSyncError.value != null) {
+            return@withLock
+        }
+        val handle = remoteStore.startForegroundListeners(
             cursors = cursors,
             callbacks = ForegroundPullCallbacks(
                 onBills = { batch -> enqueueRemoteApply { applier.applyBatch(bills = batch) } },
@@ -835,12 +844,24 @@ class SyncController(
                 }
             )
         )
+        var removedImmediately = false
+        synchronized(listenerLock) {
+            if (!isForeground.value || listenerHandle != null) {
+                removedImmediately = true
+            } else {
+                listenerHandle = handle
+            }
+        }
+        if (removedImmediately) {
+            handle.remove()
+            return@withLock
+        }
         refreshStatusSnapshot()
     }
 
     private fun enqueueRemoteApply(block: suspend () -> RemoteBatchApplyResult) {
         scope.launch {
-            runCatching {
+            try {
                 val res = block()
                 res.billEvents.forEach { _remoteChangeEvents.tryEmit(it) }
                 val now = System.currentTimeMillis()
@@ -851,13 +872,22 @@ class SyncController(
                 if (syncDao.getOutboxOrdered().isEmpty() && fatalSyncError.value == null) {
                     _status.value = SyncStatus.Synced(now)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = FirestoreRemoteStore.mapFirestoreError(e)
+                _status.value = SyncStatus.NeedsAttention(msg)
             }
         }
     }
 
     private fun stopListeners() {
-        listenerHandle?.remove()
-        listenerHandle = null
+        val handle = synchronized(listenerLock) {
+            val existing = listenerHandle
+            listenerHandle = null
+            existing
+        }
+        handle?.remove()
     }
 
     private suspend fun flushOutboxInternal(): Boolean = flushMutex.withLock {
@@ -890,6 +920,8 @@ class SyncController(
 
             val stepOk = try {
                 processOutboxItem(item, entityType, op, deviceId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val msg = FirestoreRemoteStore.mapFirestoreError(e)
                 syncDao.updateOutboxAttempt(item.id, item.attempts + 1, msg)

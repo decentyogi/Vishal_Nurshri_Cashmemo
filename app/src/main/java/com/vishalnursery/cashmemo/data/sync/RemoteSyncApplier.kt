@@ -87,7 +87,7 @@ class RemoteSyncApplier(
             for (env in bills) {
                 val existing = memoDao.getMemoById(env.id)
                 val meta = syncDao.getMeta(SyncEntityType.BILL.wireName, env.id)
-                val localUpdatedAt = meta?.localUpdatedAt ?: existing?.memo?.updatedAt ?: 0L
+                val localUpdatedAt = maxOf(meta?.localUpdatedAt ?: 0L, existing?.memo?.updatedAt ?: 0L)
                 val shouldApply = LwwResolver.shouldApplyPull(
                     localUpdatedAt = localUpdatedAt,
                     localDeviceId = localDeviceId,
@@ -163,10 +163,8 @@ class RemoteSyncApplier(
             for (env in customers) {
                 val existingEntity = customerDao.getCustomerById(env.id)
                 val meta = syncDao.getMeta(SyncEntityType.CUSTOMER.wireName, env.id)
-                val localUpdatedAt = meta?.localUpdatedAt
-                    ?: existingEntity?.lastTransactionAt?.takeIf { it > 0L }
-                    ?: existingEntity?.createdAt
-                    ?: 0L
+                val entityTs = maxOf(existingEntity?.lastTransactionAt ?: 0L, existingEntity?.createdAt ?: 0L)
+                val localUpdatedAt = maxOf(meta?.localUpdatedAt ?: 0L, entityTs)
                 val shouldApply = LwwResolver.shouldApplyPull(
                     localUpdatedAt = localUpdatedAt,
                     localDeviceId = localDeviceId,
@@ -221,7 +219,7 @@ class RemoteSyncApplier(
             for (env in plantRates) {
                 val existing = rateDao.getAllRatesOnce().firstOrNull { it.id == env.id }
                 val meta = syncDao.getMeta(SyncEntityType.PLANT_RATE.wireName, env.id)
-                val localUpdatedAt = meta?.localUpdatedAt ?: existing?.updatedAt ?: 0L
+                val localUpdatedAt = maxOf(meta?.localUpdatedAt ?: 0L, existing?.updatedAt ?: 0L)
                 val shouldApply = LwwResolver.shouldApplyPull(
                     localUpdatedAt = localUpdatedAt,
                     localDeviceId = localDeviceId,
@@ -273,7 +271,7 @@ class RemoteSyncApplier(
             for (env in payments) {
                 val existing = paymentDao.getPaymentById(env.id)
                 val meta = syncDao.getMeta(SyncEntityType.PAYMENT.wireName, env.id)
-                val localUpdatedAt = meta?.localUpdatedAt ?: existing?.payment?.createdAt ?: 0L
+                val localUpdatedAt = maxOf(meta?.localUpdatedAt ?: 0L, existing?.payment?.createdAt ?: 0L)
                 val shouldApply = LwwResolver.shouldApplyPull(
                     localUpdatedAt = localUpdatedAt,
                     localDeviceId = localDeviceId,
@@ -334,7 +332,7 @@ class RemoteSyncApplier(
             for (env in notes) {
                 val existing = noteDao.getAllNotesOnce().firstOrNull { it.id == env.id }
                 val meta = syncDao.getMeta(SyncEntityType.NOTE.wireName, env.id)
-                val localUpdatedAt = meta?.localUpdatedAt ?: existing?.updatedAt ?: 0L
+                val localUpdatedAt = maxOf(meta?.localUpdatedAt ?: 0L, existing?.updatedAt ?: 0L)
                 val shouldApply = LwwResolver.shouldApplyPull(
                     localUpdatedAt = localUpdatedAt,
                     localDeviceId = localDeviceId,
@@ -384,7 +382,7 @@ class RemoteSyncApplier(
             for (env in todos) {
                 val existing = todoDao.getAllTodosOnce().firstOrNull { it.id == env.id }
                 val meta = syncDao.getMeta(SyncEntityType.TODO.wireName, env.id)
-                val localUpdatedAt = meta?.localUpdatedAt ?: existing?.updatedAt ?: 0L
+                val localUpdatedAt = maxOf(meta?.localUpdatedAt ?: 0L, existing?.updatedAt ?: 0L)
                 val shouldApply = LwwResolver.shouldApplyPull(
                     localUpdatedAt = localUpdatedAt,
                     localDeviceId = localDeviceId,
@@ -577,7 +575,8 @@ class RemoteSyncApplier(
         var maxCursor: RemoteCursor? = null
         items.forEach { env ->
             if (!env.hasPendingWrites && env.serverCursor != null) {
-                if (maxCursor == null || env.serverCursor > maxCursor!!) {
+                val currentMax = maxCursor
+                if (currentMax == null || env.serverCursor > currentMax) {
                     maxCursor = env.serverCursor
                 }
             }

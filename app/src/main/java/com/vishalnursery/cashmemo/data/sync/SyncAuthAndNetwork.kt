@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
+import kotlin.coroutines.cancellation.CancellationException
 
 class FirebaseAuthClient(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
@@ -46,6 +47,8 @@ class FirebaseAuthClient(
             val signedInEmail = result.user?.email ?: cleanEmail
             _authState.value = SyncAuthState.SignedIn(signedInEmail)
             Result.success(signedInEmail)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val message = mapAuthError(e)
             _authState.value = SyncAuthState.Error(message)

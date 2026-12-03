@@ -26,6 +26,7 @@ class CashmemoApplication : Application() {
     val geminiVisionService by lazy { GeminiVisionService(this) }
 
     private var startedActivityCount = 0
+    private var suppressNextForeground = false
 
     override fun onCreate() {
         super.onCreate()
@@ -38,7 +39,11 @@ class CashmemoApplication : Application() {
 
             override fun onActivityStarted(activity: Activity) {
                 if (startedActivityCount == 0) {
-                    syncController.onAppForeground()
+                    if (suppressNextForeground) {
+                        suppressNextForeground = false
+                    } else {
+                        syncController.onAppForeground()
+                    }
                 }
                 startedActivityCount++
             }
@@ -52,8 +57,13 @@ class CashmemoApplication : Application() {
             override fun onActivityStopped(activity: Activity) {
                 draftStore.flushAllBlocking()
                 startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
-                if (startedActivityCount == 0 && !activity.isChangingConfigurations) {
-                    syncController.onAppBackground()
+                if (startedActivityCount == 0) {
+                    if (activity.isChangingConfigurations) {
+                        suppressNextForeground = true
+                    } else {
+                        suppressNextForeground = false
+                        syncController.onAppBackground()
+                    }
                 }
             }
 

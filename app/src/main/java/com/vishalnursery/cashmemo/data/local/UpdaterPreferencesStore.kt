@@ -30,8 +30,16 @@ class UpdaterPreferencesStore(context: Context) {
         _dontShowPlayProtectNotice.value = dontShow
     }
 
+    fun getDismissedUpdateVersion(): String =
+        prefs.getString(KEY_DISMISSED_UPDATE_VERSION, "").orEmpty()
+
+    fun setDismissedUpdateVersion(version: String) {
+        prefs.edit().putString(KEY_DISMISSED_UPDATE_VERSION, version.trim()).apply()
+    }
+
     companion object {
         const val PREFS_NAME = "vishal_updater_prefs"
         private const val KEY_DONT_SHOW_PLAY_PROTECT_NOTICE = "dont_show_play_protect_notice"
+        private const val KEY_DISMISSED_UPDATE_VERSION = "dismissed_update_version"
     }
 }

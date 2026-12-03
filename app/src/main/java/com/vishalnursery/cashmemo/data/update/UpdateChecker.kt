@@ -1,5 +1,6 @@
 package com.vishalnursery.cashmemo.data.update
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -18,6 +19,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
 
 sealed interface UpdateCheckResult {
@@ -53,7 +55,7 @@ object UpdateChecker {
         try {
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@withContext UpdateCheckResult.Error("GitHub Releases unavailable (HTTP ${response.code})")
+                    return@withContext UpdateCheckResult.Error(mapHttpErrorMessage(response.code))
                 }
                 val bodyStr = response.body?.string() ?: return@withContext UpdateCheckResult.Error("Empty response from server")
                 val json = JSONObject(bodyStr)
@@ -113,6 +115,8 @@ object UpdateChecker {
                     UpdateCheckResult.UpToDate
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: UnknownHostException) {
             UpdateCheckResult.Error("Could not check for updates. Please check your internet connection.")
         } catch (e: IOException) {
@@ -198,16 +202,26 @@ object UpdateChecker {
         }
     }
 
-    fun installApk(context: Context, apkFile: File) {
+    fun installApk(context: Context, apkFile: File): Boolean {
         if (!canInstallPackages(context)) {
             requestInstallPermission(context)
-            return
+            return true
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+
+    internal fun mapHttpErrorMessage(code: Int): String = when (code) {
+        403, 429 -> "GitHub update limit reached right now. Please try again in a few minutes."
+        else -> "GitHub Releases unavailable (HTTP $code)"
     }
 }

@@ -27,6 +27,9 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 @Keep
 data class NavigationDraft(
@@ -349,9 +352,13 @@ class DraftStore(
 
     private val gson = Gson()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "DraftStore-IO").apply { isDaemon = true }
+    }
     private val debounceJobs = ConcurrentHashMap<String, Job>()
     private val pendingWrites = ConcurrentHashMap<String, () -> Unit>()
     private val fileLocks = ConcurrentHashMap<String, Any>()
+    private val keyEpochs = ConcurrentHashMap<String, AtomicLong>()
 
     // --- Navigation ---
     fun scheduleSaveNavigation(draft: NavigationDraft) =
@@ -471,14 +478,23 @@ class DraftStore(
     fun clearSettingsForm() = clearKey(KEY_SETTINGS_FORM)
 
     /**
-     * Immediately flushes any pending debounced draft writes synchronously (called on ON_PAUSE/ON_STOP).
+     * Enqueues any pending debounced draft writes onto the single background writer thread
+     * and waits up to 500 ms so lifecycle pauses flush cleanly without main-thread disk I/O.
      */
     fun flushAllBlocking() {
+        val actions = mutableListOf<() -> Unit>()
         val keys = pendingWrites.keys().toList()
         for (key in keys) {
             debounceJobs.remove(key)?.cancel()
-            val action = pendingWrites.remove(key) ?: continue
-            runCatching { action() }
+            pendingWrites.remove(key)?.let { actions += it }
+        }
+        val future = runCatching {
+            ioExecutor.submit {
+                actions.forEach { action -> runCatching { action() } }
+            }
+        }.getOrNull() ?: return
+        runCatching {
+            future.get(500L, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -498,17 +514,30 @@ class DraftStore(
         readSettingsForm()
     }
 
+    private fun epochFor(key: String): AtomicLong =
+        keyEpochs.getOrPut(key) { AtomicLong(0L) }
+
     private fun scheduleWrite(key: String, writeAction: () -> Unit) {
-        pendingWrites[key] = writeAction
+        val scheduledEpoch = epochFor(key).get()
+        pendingWrites[key] = {
+            if (epochFor(key).get() == scheduledEpoch) {
+                writeAction()
+            }
+        }
         debounceJobs.remove(key)?.cancel()
         debounceJobs[key] = scope.launch {
             delay(DEBOUNCE_MS)
             val action = pendingWrites.remove(key) ?: return@launch
-            runCatching { action() }
+            runCatching {
+                ioExecutor.execute {
+                    runCatching { action() }
+                }
+            }
         }
     }
 
     private fun cancelPending(key: String) {
+        epochFor(key).incrementAndGet()
         debounceJobs.remove(key)?.cancel()
         pendingWrites.remove(key)
     }

@@ -116,8 +116,7 @@ fun MemoNumberSyncStatusRow(
                             text = stringResource(R.string.sync_next_free_live, liveNextNumber),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -144,8 +143,7 @@ fun MemoNumberSyncStatusRow(
                             text = stringResource(R.string.sync_not_confirmed_offline),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

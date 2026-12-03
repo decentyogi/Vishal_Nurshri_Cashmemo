@@ -6,8 +6,10 @@
 package com.vishalnursery.cashmemo.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -108,6 +110,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material3.FilterChipDefaults
@@ -162,6 +166,7 @@ fun ScannerScreen(
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    var captureErrorMessage by remember { mutableStateOf<String?>(null) }
     var torchEnabled by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
@@ -189,6 +194,21 @@ fun ScannerScreen(
     LaunchedEffect(Unit) {
         if (!hasCameraPermission) {
             permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCameraPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -521,8 +541,24 @@ fun ScannerScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(Modifier.height(12.dp))
-                    Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                        Text("Grant Camera Permission")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                            Text("Grant Camera Permission")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null)
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                runCatching { context.startActivity(intent) }
+                            }
+                        ) {
+                            Text("Open Settings", color = Color.White)
+                        }
                     }
                 }
             }
@@ -558,6 +594,7 @@ fun ScannerScreen(
                 if (!hasCameraPermission) {
                     permissionLauncher.launch(Manifest.permission.CAMERA)
                 } else {
+                    captureErrorMessage = null
                     val photoFile = createScanCacheFile(context.cacheDir)
                     val outputOptions = ImageCapture.OutputFileOptions.Builder(photoFile).build()
                     imageCapture.takePicture(
@@ -565,12 +602,15 @@ fun ScannerScreen(
                         ContextCompat.getMainExecutor(context),
                         object : ImageCapture.OnImageSavedCallback {
                             override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                                captureErrorMessage = null
                                 val savedUri = outputFileResults.savedUri ?: Uri.fromFile(photoFile)
                                 onImageCaptured(savedUri)
                             }
 
                             override fun onError(exception: ImageCaptureException) {
-                                // Ignored safely
+                                captureErrorMessage = exception.localizedMessage?.let {
+                                    "Could not capture photo: $it"
+                                } ?: "Could not capture photo. Please try again."
                             }
                         }
                     )
@@ -651,7 +691,8 @@ fun ScannerScreen(
         }
 
         // Scan Error with Quick Recovery Actions
-        scannerState.errorMessage?.let { err ->
+        val displayError = captureErrorMessage ?: scannerState.errorMessage
+        displayError?.let { err ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                 Column(
                     modifier = Modifier.padding(10.dp),
@@ -709,7 +750,7 @@ fun ScannerScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text("Go To Review", maxLines = 1, softWrap = false)
+                            Text("Go To Review", maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     Spacer(Modifier.height(4.dp))
@@ -1153,7 +1194,7 @@ private fun AiReviewEditDialog(
                                                     items.toMutableList().apply { removeAt(index) }
                                                 }
                                             },
-                                            modifier = Modifier.size(28.dp)
+                                            modifier = Modifier.size(44.dp)
                                         ) {
                                             Icon(
                                                 Icons.Default.Delete,
@@ -1329,7 +1370,7 @@ private fun AiReviewEditDialog(
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Paste Into Bill", maxLines = 1, softWrap = false)
+                        Text("Paste Into Bill", maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

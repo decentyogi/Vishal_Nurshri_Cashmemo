@@ -791,7 +791,7 @@ private fun NoteEditorDialog(
                                 }
                                 IconButton(
                                     onClick = { isPinned = !isPinned },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(44.dp)
                                 ) {
                                     Icon(
                                         Icons.Default.PushPin,
@@ -1082,7 +1082,7 @@ private fun TodoEditorDialog(
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (dueDate.isNotBlank()) {
-                                IconButton(onClick = { dueDate = "" }, modifier = Modifier.size(32.dp)) {
+                                IconButton(onClick = { dueDate = "" }, modifier = Modifier.size(44.dp)) {
                                     Icon(Icons.Default.Close, contentDescription = "Clear Due Date", modifier = Modifier.size(16.dp))
                                 }
                             }

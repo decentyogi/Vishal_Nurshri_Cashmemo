@@ -64,7 +64,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,7 +83,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.vishalnursery.cashmemo.domain.model.TranslationMode
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
@@ -110,6 +115,7 @@ fun AiPasteSheet(
     onDiscardDraft: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var isCopied by remember { mutableStateOf(false) }
     var showPromptPreview by rememberSaveable { mutableStateOf(false) }
@@ -320,21 +326,18 @@ fun AiPasteSheet(
                                 .clickable { onPickImage() },
                             contentAlignment = Alignment.Center
                         ) {
-                            val thumbBitmap = remember(imageUri) {
-                                if (!imageUri.isNullOrBlank()) {
-                                    runCatching {
-                                        val u = Uri.parse(imageUri)
-                                        context.contentResolver.openInputStream(u)?.use { stream ->
-                                            val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-                                            BitmapFactory.decodeStream(stream, null, opts)
-                                        }
-                                    }.getOrNull()
+                            val thumbBitmap by produceState<Bitmap?>(initialValue = null, imageUri, context) {
+                                value = if (!imageUri.isNullOrBlank()) {
+                                    withContext(Dispatchers.IO) {
+                                        decodeSampledBitmap(context, imageUri, maxDim = 256)
+                                    }
                                 } else null
                             }
 
-                            if (thumbBitmap != null) {
+                            val loadedThumb = thumbBitmap
+                            if (loadedThumb != null) {
                                 Image(
-                                    bitmap = thumbBitmap.asImageBitmap(),
+                                    bitmap = loadedThumb.asImageBitmap(),
                                     contentDescription = "Memo Photo",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.size(64.dp)
@@ -355,7 +358,9 @@ fun AiPasteSheet(
                         Column(modifier = Modifier.weight(1f)) {
                             Button(
                                 onClick = {
-                                    shareImageAndPromptToAi(context, imageUri, promptText)
+                                    scope.launch {
+                                        shareImageAndPromptToAi(context, imageUri, promptText)
+                                    }
                                 },
                                 enabled = !imageUri.isNullOrBlank(),
                                 colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
@@ -389,9 +394,11 @@ fun AiPasteSheet(
                         OutlinedButton(
                             onClick = {
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                val item = clipboard.primaryClip?.getItemAt(0)
-                                val text = item?.text?.toString().orEmpty()
-                                if (text.isNotBlank()) onPastedTextChanged(text)
+                                val clip = clipboard.primaryClip
+                                if (clip != null && clip.itemCount > 0) {
+                                    val text = clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+                                    if (text.isNotBlank()) onPastedTextChanged(text)
+                                }
                             },
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.heightIn(min = 38.dp)
@@ -517,35 +524,53 @@ private fun StepContainer(
     }
 }
 
-private fun shareImageAndPromptToAi(context: Context, imageUriString: String?, prompt: String) {
+private fun decodeSampledBitmap(context: Context, imageUriString: String, maxDim: Int): Bitmap? {
+    return runCatching {
+        val uri = Uri.parse(imageUriString)
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOpts)
+        }
+        var sampleSize = 1
+        val outW = boundsOpts.outWidth
+        val outH = boundsOpts.outHeight
+        if (outW > maxDim || outH > maxDim) {
+            while ((outW / sampleSize) > maxDim * 2 || (outH / sampleSize) > maxDim * 2) {
+                sampleSize *= 2
+            }
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize.coerceAtLeast(1) }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        }
+    }.getOrNull()
+}
+
+private suspend fun shareImageAndPromptToAi(context: Context, imageUriString: String?, prompt: String) {
     if (imageUriString.isNullOrBlank()) return
     runCatching {
-        val uri = Uri.parse(imageUriString)
-        val scansDir = File(context.cacheDir, "scans").apply { mkdirs() }
-        val cacheFile = File(scansDir, "ai_prompt_image.jpg")
-
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            val bitmap = BitmapFactory.decodeStream(input)
+        val cacheFile = withContext(Dispatchers.IO) {
+            val scansDir = File(context.cacheDir, "scans").apply { mkdirs() }
+            val outFile = File(scansDir, "ai_prompt_image.jpg")
+            val bitmap = decodeSampledBitmap(context, imageUriString, maxDim = 2000)
             if (bitmap != null) {
-                val maxDim = 2000
                 val longest = maxOf(bitmap.width, bitmap.height)
-                val finalBitmap = if (longest > maxDim) {
-                    val scale = maxDim.toFloat() / longest.toFloat()
+                val finalBitmap = if (longest > 2000) {
+                    val scale = 2000f / longest.toFloat()
                     val w = (bitmap.width * scale).toInt().coerceAtLeast(1)
                     val h = (bitmap.height * scale).toInt().coerceAtLeast(1)
                     Bitmap.createScaledBitmap(bitmap, w, h, true)
                 } else {
                     bitmap
                 }
-
-                FileOutputStream(cacheFile).use { out ->
+                FileOutputStream(outFile).use { out ->
                     finalBitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
                     out.flush()
                 }
-
                 if (finalBitmap !== bitmap) finalBitmap.recycle()
                 bitmap.recycle()
             }
+            outFile
         }
 
         val fileUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)

@@ -877,7 +877,7 @@ fun ReviewEditorScreen(
                                     if (editorState.dueDate.isNotBlank()) {
                                         IconButton(
                                             onClick = { onUpdateDueDate("") },
-                                            modifier = Modifier.size(32.dp)
+                                            modifier = Modifier.size(44.dp)
                                         ) {
                                             Icon(
                                                 Icons.Default.Close,
@@ -1492,7 +1492,7 @@ fun ReviewEditorScreen(
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             IconButton(
                                                 onClick = { onCloneItemRow(index) },
-                                                modifier = Modifier.size(40.dp)
+                                                modifier = Modifier.size(if (isLargeScale) CompactTokens.ScaledIconButtonSize else 40.dp)
                                             ) {
                                                 Icon(
                                                     Icons.Default.ContentCopy,
@@ -1511,7 +1511,7 @@ fun ReviewEditorScreen(
                                                     }
                                                     onRemoveItemRow(index)
                                                 },
-                                                modifier = Modifier.size(40.dp)
+                                                modifier = Modifier.size(if (isLargeScale) CompactTokens.ScaledIconButtonSize else 40.dp)
                                             ) {
                                                 Icon(
                                                     Icons.Default.Delete,
@@ -1804,8 +1804,8 @@ fun ReviewEditorScreen(
                             text = "Add Item / Plant Row",
                             color = NurseryColors.Maroon,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

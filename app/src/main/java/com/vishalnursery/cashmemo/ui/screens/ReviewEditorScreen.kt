@@ -143,7 +143,6 @@ import com.vishalnursery.cashmemo.ui.components.RemoteMemoChangedBanner
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
 import com.vishalnursery.cashmemo.ui.components.SectionLabel
 import com.vishalnursery.cashmemo.ui.components.UpiQrDialog
-import com.vishalnursery.cashmemo.ui.components.rememberFallbackVerticalOverscrollModifier
 import com.vishalnursery.cashmemo.ui.theme.CompactTokens
 import com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
@@ -229,9 +228,6 @@ fun ReviewEditorScreen(
     var showNewMemoConfirm by rememberSaveable { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val memoNumberFocusRequester = remember { FocusRequester() }
-    val (fallbackOverscrollModifier, _) = rememberFallbackVerticalOverscrollModifier {
-        scrollState.canScrollBackward || scrollState.canScrollForward
-    }
 
     val hasUnsavedDraftContent = remember(editorState, draftRestored) {
         draftRestored ||
@@ -702,7 +698,6 @@ fun ReviewEditorScreen(
                     scrollViewportTopInRoot = coords.positionInRoot().y
                     scrollViewportHeightPx = coords.size.height.toFloat()
                 }
-                .then(fallbackOverscrollModifier)
                 .verticalScroll(scrollState)
                 .padding(
                     horizontal = CompactTokens.ListHorizontalPadding,

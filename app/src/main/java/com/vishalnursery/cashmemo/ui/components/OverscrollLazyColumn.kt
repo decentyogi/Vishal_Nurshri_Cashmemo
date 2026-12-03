@@ -1,94 +1,130 @@
 package com.vishalnursery.cashmemo.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.overscroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * Attaches a fallback vertical [OverscrollEffect] that activates whenever the
- * inner vertical scrollable cannot scroll (`!canScrollBackward && !canScrollForward`),
- * ensuring short or empty lists show the exact same Android 12+ RenderNode stretch
- * (and pre-12 platform glow) as long scrollable lists without interfering when
- * the inner scrollable handles overscroll itself.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun rememberFallbackVerticalOverscrollModifier(
-    canScroll: () -> Boolean
-): Pair<Modifier, OverscrollEffect> {
-    val overscrollEffect = ScrollableDefaults.overscrollEffect()
-    val connection = remember(overscrollEffect, canScroll) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (canScroll()) return Offset.Zero
-                if (overscrollEffect.isInProgress && available.y != 0f) {
-                    return overscrollEffect.applyToScroll(
-                        delta = Offset(0f, available.y),
-                        source = source,
-                        performScroll = { Offset.Zero }
-                    )
-                }
-                return Offset.Zero
-            }
+internal data class VisibleListItemSpan(
+    val index: Int,
+    val offset: Int,
+    val size: Int
+)
 
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                if (canScroll()) return Offset.Zero
-                if (available.y != 0f) {
-                    return overscrollEffect.applyToScroll(
-                        delta = Offset(0f, available.y),
-                        source = source,
-                        performScroll = { Offset.Zero }
-                    )
-                }
-                return Offset.Zero
-            }
+internal object ShortListOverscrollCalculator {
 
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (canScroll()) return Velocity.Zero
-                if (available.y != 0f || overscrollEffect.isInProgress) {
-                    val v = Velocity(0f, available.y)
-                    overscrollEffect.applyToFling(v) { Velocity.Zero }
-                    return v
-                }
-                return Velocity.Zero
-            }
+    /**
+     * Computes trailing spacer height in pixels so short or empty lists in a fixed-height
+     * viewport overflow by at least [minOverflowPx] (~1dp). That keeps Compose's native
+     * `shouldDispatchOverscroll` (`canScrollForward || canScrollBackward`) enabled so
+     * `LazyColumn` uses Android's genuine platform stretch/glow with immediate finger
+     * release and zero synthetic fling lag.
+     *
+     * Returns `null` when no filler is needed (unmeasured, non-fixed wrap-content height,
+     * scrolled past first item, offscreen real items remaining, or content already exceeds
+     * the viewport inner height).
+     */
+    fun computeTrailingFillerPx(
+        isFixedHeightViewport: Boolean,
+        viewportEndOffset: Int,
+        afterContentPadding: Int,
+        mainAxisItemSpacing: Int,
+        realItemsCount: Int,
+        visibleItems: List<VisibleListItemSpan>,
+        minOverflowPx: Int
+    ): Int? {
+        if (!isFixedHeightViewport) return null
+        val viewportInnerHeight = viewportEndOffset - afterContentPadding
+        if (viewportInnerHeight <= 0) return null
+        val safeMinOverflow = minOverflowPx.coerceAtLeast(1)
+
+        if (realItemsCount <= 0) {
+            return viewportInnerHeight + safeMinOverflow
         }
+
+        val realVisible = visibleItems.filter { it.index in 0 until realItemsCount }
+        if (realVisible.isEmpty()) return null
+
+        val firstReal = realVisible.first()
+        val lastReal = realVisible.last()
+        if (firstReal.index != 0 || lastReal.index != realItemsCount - 1) {
+            return null
+        }
+
+        val realSpanPx = (lastReal.offset + lastReal.size) - firstReal.offset
+        if (realSpanPx > viewportInnerHeight) {
+            return null
+        }
+
+        return (viewportInnerHeight - realSpanPx + safeMinOverflow - mainAxisItemSpacing)
+            .coerceAtLeast(0)
     }
-    val mod = Modifier
-        .overscroll(overscrollEffect)
-        .nestedScroll(connection)
-    return mod to overscrollEffect
 }
 
+private class CountingLazyListScope(
+    private val delegate: LazyListScope
+) : LazyListScope {
+    var itemCount: Int = 0
+        private set
+
+    override fun item(
+        key: Any?,
+        contentType: Any?,
+        content: @Composable LazyItemScope.() -> Unit
+    ) {
+        itemCount += 1
+        delegate.item(key = key, contentType = contentType, content = content)
+    }
+
+    override fun items(
+        count: Int,
+        key: ((index: Int) -> Any)?,
+        contentType: (index: Int) -> Any?,
+        itemContent: @Composable LazyItemScope.(index: Int) -> Unit
+    ) {
+        if (count > 0) {
+            itemCount += count
+        }
+        delegate.items(count = count, key = key, contentType = contentType, itemContent = itemContent)
+    }
+
+    @ExperimentalFoundationApi
+    override fun stickyHeader(
+        key: Any?,
+        contentType: Any?,
+        content: @Composable LazyItemScope.() -> Unit
+    ) {
+        itemCount += 1
+        delegate.stickyHeader(key = key, contentType = contentType, content = content)
+    }
+}
+
+private const val OVERSCROLL_FILLER_KEY = "__cashmemo_overscroll_filler__"
+private const val OVERSCROLL_FILLER_CONTENT_TYPE = "__cashmemo_overscroll_filler_type__"
+
 /**
- * Shared [LazyColumn] wrapper providing uniform top & bottom platform overscroll
- * (stretch on Android 12+, glow on Android <12) even when items do not fill the
- * viewport or when an empty-state item is shown.
+ * Shared [LazyColumn] wrapper that measures identically to a plain [LazyColumn] (no outer Box)
+ * while appending a minimal trailing filler when content is shorter than a fixed-height viewport,
+ * enabling Compose's native top & bottom stretch/glow on short or empty lists without release lag.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OverscrollLazyColumn(
     modifier: Modifier = Modifier,
@@ -102,20 +138,65 @@ fun OverscrollLazyColumn(
     userScrollEnabled: Boolean = true,
     content: LazyListScope.() -> Unit
 ) {
-    val (fallbackModifier, _) = rememberFallbackVerticalOverscrollModifier(
-        canScroll = { state.canScrollForward || state.canScrollBackward }
-    )
-    Box(modifier = modifier.then(fallbackModifier)) {
-        LazyColumn(
-            modifier = Modifier.matchParentSize(),
-            state = state,
-            contentPadding = contentPadding,
-            reverseLayout = reverseLayout,
-            verticalArrangement = verticalArrangement,
-            horizontalAlignment = horizontalAlignment,
-            flingBehavior = flingBehavior,
-            userScrollEnabled = userScrollEnabled,
-            content = content
-        )
+    val density = LocalDensity.current
+    val minOverflowPx = remember(density) { with(density) { 1.dp.roundToPx().coerceAtLeast(1) } }
+    val isFixedHeightViewportRef = remember { AtomicBoolean(false) }
+    val realItemsCountRef = remember { AtomicInteger(0) }
+
+    val trailingFillerPxState = remember(state, userScrollEnabled, minOverflowPx) {
+        derivedStateOf {
+            if (!userScrollEnabled) return@derivedStateOf null
+            val info = state.layoutInfo
+            val visibleSpans = info.visibleItemsInfo.map { item ->
+                VisibleListItemSpan(
+                    index = item.index,
+                    offset = item.offset,
+                    size = item.size
+                )
+            }
+            ShortListOverscrollCalculator.computeTrailingFillerPx(
+                isFixedHeightViewport = isFixedHeightViewportRef.get(),
+                viewportEndOffset = info.viewportEndOffset,
+                afterContentPadding = info.afterContentPadding,
+                mainAxisItemSpacing = info.mainAxisItemSpacing,
+                realItemsCount = realItemsCountRef.get(),
+                visibleItems = visibleSpans,
+                minOverflowPx = minOverflowPx
+            )
+        }
+    }
+
+    val viewportProbeModifier = remember {
+        Modifier.layout { measurable, constraints ->
+            val fixed = constraints.hasBoundedHeight && constraints.minHeight == constraints.maxHeight
+            isFixedHeightViewportRef.set(fixed)
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) {
+                placeable.place(0, 0)
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier.then(viewportProbeModifier),
+        state = state,
+        contentPadding = contentPadding,
+        reverseLayout = reverseLayout,
+        verticalArrangement = verticalArrangement,
+        horizontalAlignment = horizontalAlignment,
+        flingBehavior = flingBehavior,
+        userScrollEnabled = userScrollEnabled
+    ) {
+        val countingScope = CountingLazyListScope(this)
+        countingScope.content()
+        realItemsCountRef.set(countingScope.itemCount)
+
+        val fillerPx = trailingFillerPxState.value
+        if (fillerPx != null) {
+            item(key = OVERSCROLL_FILLER_KEY, contentType = OVERSCROLL_FILLER_CONTENT_TYPE) {
+                val fillerHeight = with(density) { fillerPx.toDp() }
+                Spacer(modifier = Modifier.height(fillerHeight))
+            }
+        }
     }
 }

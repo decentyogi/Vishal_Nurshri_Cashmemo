@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.vishalnursery.cashmemo.domain.model.AppearanceSettings
 import com.vishalnursery.cashmemo.ui.theme.CashmemoTheme
@@ -61,6 +63,7 @@ fun PanelToggleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     hasActiveFilter: Boolean = false,
+    targetHeight: Dp? = null,
     expandContentDescription: String = "Show Filters",
     collapseContentDescription: String = "Hide Filters"
 ) {
@@ -97,10 +100,12 @@ fun PanelToggleButton(
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            modifier = Modifier.defaultMinSize(
-                minWidth = pillMinHeight,
-                minHeight = pillMinHeight
-            ),
+            modifier = Modifier
+                .defaultMinSize(
+                    minWidth = pillMinHeight,
+                    minHeight = pillMinHeight
+                )
+                .then(if (targetHeight != null) Modifier.height(targetHeight) else Modifier),
             shape = RoundedCornerShape(CompactTokens.SearchCornerRadius),
             color = NurseryColors.CreamBackground,
             border = BorderStroke(1.dp, NurseryColors.OutlineSoft)

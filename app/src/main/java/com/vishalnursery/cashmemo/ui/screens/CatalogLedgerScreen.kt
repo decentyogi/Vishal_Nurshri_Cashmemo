@@ -49,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -67,9 +68,14 @@ import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PeopleOutline
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Translate
@@ -87,11 +93,13 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -107,6 +115,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -122,13 +131,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -145,6 +157,7 @@ import com.vishalnursery.cashmemo.domain.model.BusinessSettings
 import com.vishalnursery.cashmemo.domain.model.CashMemo
 import com.vishalnursery.cashmemo.domain.model.CustomerPayment
 import com.vishalnursery.cashmemo.domain.model.CustomerProfile
+import com.vishalnursery.cashmemo.domain.model.PaymentAllocation
 import com.vishalnursery.cashmemo.domain.model.PlantRate
 import com.vishalnursery.cashmemo.domain.model.RateNameStyle
 import com.vishalnursery.cashmemo.domain.model.ScanEngine
@@ -202,6 +215,74 @@ internal fun isCustomersFilterActive(searchQuery: String, filterMode: Int): Bool
 
 internal fun isPlantRatesCategoryActive(selectedCategory: String): Boolean {
     return selectedCategory != "All"
+}
+
+internal data class CustomerAvatarColors(
+    val background: Color,
+    val content: Color
+)
+
+internal object CustomerAvatarUtils {
+    private val neutralPalettes = listOf(
+        CustomerAvatarColors(NurseryColors.MaroonLight, NurseryColors.Maroon),
+        CustomerAvatarColors(NurseryColors.BotanicalGreenLight, NurseryColors.BotanicalGreen),
+        CustomerAvatarColors(NurseryColors.GoldAccent.copy(alpha = 0.16f), NurseryColors.MaroonDark),
+        CustomerAvatarColors(NurseryColors.CreamBackground, NurseryColors.InkDark)
+    )
+
+    fun initialsFor(name: String): String {
+        val parts = name.trim()
+            .split(Regex("\\s+"))
+            .mapNotNull { firstLetterOrDigit(it) }
+        return when (parts.size) {
+            0 -> ""
+            1 -> parts[0]
+            else -> parts[0] + parts[1]
+        }
+    }
+
+    private fun firstLetterOrDigit(word: String): String? {
+        var i = 0
+        while (i < word.length) {
+            val cp = word.codePointAt(i)
+            if (Character.isLetterOrDigit(cp)) {
+                return String(Character.toChars(Character.toUpperCase(cp)))
+            }
+            i += Character.charCount(cp)
+        }
+        return null
+    }
+
+    fun colorsFor(name: String, hasDue: Boolean): CustomerAvatarColors {
+        return if (hasDue) {
+            CustomerAvatarColors(NurseryColors.DueRedContainer, NurseryColors.DueRed)
+        } else {
+            CustomerAvatarColors(NurseryColors.BotanicalGreenLight, NurseryColors.BotanicalGreen)
+        }
+    }
+
+    fun neutralColorsFor(name: String): CustomerAvatarColors {
+        val normalized = name.trim().lowercase(Locale.ROOT)
+        if (normalized.isEmpty()) return neutralPalettes.first()
+        val hash = normalized.fold(0) { acc, ch -> acc * 31 + ch.code }
+        val index = (hash and Int.MAX_VALUE) % neutralPalettes.size
+        return neutralPalettes[index]
+    }
+}
+
+internal fun customerDisplayNote(customer: CustomerProfile): String? {
+    val note = customer.lastPromiseNote.trim()
+    if (note.isBlank()) return null
+    val hasDue = customer.outstandingBalance > 0.009
+    return if (hasDue) {
+        note
+    } else if (!note.equals("Fully Paid", ignoreCase = true) &&
+        !note.equals("Carry Forward", ignoreCase = true)
+    ) {
+        note
+    } else {
+        null
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -296,6 +377,9 @@ fun CatalogLedgerScreen(
 
     var deletingPlantRateId by rememberSaveable { mutableStateOf<String?>(null) }
     val deletingPlantRate = plantRates.firstOrNull { it.id == deletingPlantRateId }
+
+    var deletingCustomerId by rememberSaveable { mutableStateOf<String?>(null) }
+    val deletingCustomer = customers.firstOrNull { it.id == deletingCustomerId }
 
     // File Import launcher (JSON / CSV)
     val fileImportLauncher = rememberLauncherForActivityResult(
@@ -496,6 +580,35 @@ fun CatalogLedgerScreen(
         )
     }
 
+    // Modal: Delete Customer confirmation
+    deletingCustomer?.let { customer ->
+        AlertDialog(
+            onDismissRequest = { deletingCustomerId = null },
+            title = { Text("Delete Customer?") },
+            text = {
+                Text(
+                    "Remove '${customer.name}' from Customers? Existing cash memos will remain in History."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteCustomer(customer.id)
+                        deletingCustomerId = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.DueRed)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingCustomerId = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     // Modal: Rate Import / Scan Review Dialog (Part 8)
     rateScan.pendingRows?.let { rows ->
         RateImportReviewDialog(
@@ -635,7 +748,7 @@ fun CatalogLedgerScreen(
                         settleDraftRestored = false
                         settleTargetCustomerId = it.id
                     },
-                    onDelete = { onDeleteCustomer(it.id) }
+                    onDelete = { deletingCustomerId = it.id }
                 )
                 1 -> PlantRatesTabPage(
                     plantRates = plantRates,
@@ -711,6 +824,7 @@ private fun CustomersTabPage(
     Column(modifier = Modifier.fillMaxSize()) {
         CustomersStickyHeader(
             customerCount = customers.size,
+            filteredCustomerCount = filteredCustomers.size,
             dueCount = dueCount,
             totalBilled = totalBilled,
             totalDue = totalDue,
@@ -741,10 +855,15 @@ private fun CustomersTabPage(
                         contentAlignment = Alignment.Center
                     ) {
                         EmptyLedgerNotice(
-                            if (customers.isEmpty()) {
+                            message = if (customers.isEmpty()) {
                                 "No customer records yet. Saved cash memos automatically sync here."
                             } else {
                                 "No customers match your filter."
+                            },
+                            icon = if (customers.isEmpty()) {
+                                Icons.Default.PeopleOutline
+                            } else {
+                                Icons.Default.SearchOff
                             }
                         )
                     }
@@ -777,8 +896,18 @@ internal fun CustomersStickyHeader(
     onFilterModeChange: (Int) -> Unit,
     panelExpanded: Boolean,
     onTogglePanel: () -> Unit,
-    onAddCustomer: () -> Unit
+    onAddCustomer: () -> Unit,
+    filteredCustomerCount: Int = customerCount
 ) {
+    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+    val density = LocalDensity.current
+    var kpiRowHeightPx by remember { mutableIntStateOf(0) }
+    val toggleTargetHeight = if (!isLargeScale && kpiRowHeightPx > 0) {
+        with(density) { kpiRowHeightPx.toDp() }
+    } else {
+        null
+    }
+
     Surface(
         color = NurseryColors.PaperSurface,
         modifier = Modifier.fillMaxWidth()
@@ -796,25 +925,30 @@ internal fun CustomersStickyHeader(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ScaleSafeKpiRow(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .onSizeChanged { kpiRowHeightPx = it.height },
                         items = listOf(
                             StatPillItem(
                                 label = "Customers ($customerCount)",
                                 value = "$dueCount Due",
                                 accentColor = NurseryColors.Maroon,
-                                backgroundColor = NurseryColors.MaroonLight
+                                backgroundColor = NurseryColors.MaroonLight,
+                                icon = Icons.Default.People
                             ),
                             StatPillItem(
                                 label = "Billed",
                                 value = IndianCurrencyFormatter.formatInr(totalBilled, currencySymbol),
                                 accentColor = NurseryColors.BotanicalGreen,
-                                backgroundColor = NurseryColors.BotanicalGreenLight
+                                backgroundColor = NurseryColors.BotanicalGreenLight,
+                                icon = Icons.Default.Receipt
                             ),
                             StatPillItem(
                                 label = "Balance Due",
                                 value = IndianCurrencyFormatter.formatInr(totalDue, currencySymbol),
                                 accentColor = NurseryColors.DueRed,
-                                backgroundColor = NurseryColors.DueRedContainer
+                                backgroundColor = NurseryColors.DueRedContainer,
+                                icon = Icons.Default.Warning
                             )
                         )
                     )
@@ -823,6 +957,7 @@ internal fun CustomersStickyHeader(
                         expanded = panelExpanded,
                         onClick = onTogglePanel,
                         hasActiveFilter = isCustomersFilterActive(searchQuery, filterMode),
+                        targetHeight = toggleTargetHeight,
                         expandContentDescription = "Show Customer Filters",
                         collapseContentDescription = "Hide Customer Filters"
                     )
@@ -876,6 +1011,20 @@ internal fun CustomersStickyHeader(
                         )
                     }
                 }
+            }
+            if (isCustomersFilterActive(searchQuery, filterMode)) {
+                Text(
+                    text = "Showing $filteredCustomerCount of $customerCount customers",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NurseryColors.MutedInk,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = CompactTokens.ListHorizontalPadding,
+                            end = CompactTokens.ListHorizontalPadding,
+                            bottom = 6.dp
+                        )
+                )
             }
             HorizontalDivider(color = NurseryColors.OutlineSoft)
         }
@@ -2626,23 +2775,107 @@ private suspend fun parsePlantRatesFromUri(context: Context, uri: Uri): List<Par
 }
 
 @Composable
-private fun EmptyLedgerNotice(message: String) {
+private fun EmptyLedgerNotice(
+    message: String,
+    icon: ImageVector? = null
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (icon != null) {
+            Surface(
+                shape = CircleShape,
+                color = NurseryColors.MaroonLight,
+                modifier = Modifier.size(56.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = NurseryColors.Maroon,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+        }
         Text(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
         )
     }
 }
 
 @Composable
-private fun CustomerCard(
+internal fun CustomerAvatar(
+    name: String,
+    hasDue: Boolean,
+    baseSize: Dp = 36.dp
+) {
+    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+    val avatarSize = if (isLargeScale) maxOf(baseSize, 44.dp) else baseSize
+    val initials = CustomerAvatarUtils.initialsFor(name)
+    val colors = CustomerAvatarUtils.colorsFor(name = name, hasDue = hasDue)
+    Surface(
+        shape = CircleShape,
+        color = colors.background,
+        border = BorderStroke(1.dp, colors.content.copy(alpha = 0.22f)),
+        modifier = Modifier.size(avatarSize)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (initials.isNotEmpty()) {
+                Text(
+                    text = initials,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.content,
+                    maxLines = 1
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = null,
+                    tint = colors.content,
+                    modifier = Modifier.size(avatarSize * 0.54f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CustomerStatusPill(
+    hasDue: Boolean,
+    paidLabel: String = "Settled",
+    modifier: Modifier = Modifier
+) {
+    val bgColor = if (hasDue) NurseryColors.DueRedContainer else NurseryColors.BotanicalGreenLight
+    val fgColor = if (hasDue) NurseryColors.DueRed else NurseryColors.BotanicalGreen
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, fgColor.copy(alpha = 0.25f)),
+        modifier = modifier
+    ) {
+        Text(
+            text = if (hasDue) "Due" else paidLabel,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            color = fgColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+internal fun CustomerCard(
     customer: CustomerProfile,
     currencySymbol: String,
     onOpenProfile: () -> Unit,
@@ -2650,80 +2883,181 @@ private fun CustomerCard(
     onDelete: () -> Unit
 ) {
     val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
-    val actionSize = if (isLargeScale) CompactTokens.ScaledIconButtonSize else CompactTokens.CompactIconButtonSize
+    val touchTargetSize = if (isLargeScale) 48.dp else 44.dp
     val iconSize = if (isLargeScale) CompactTokens.ScaledActionIconSize else CompactTokens.CompactActionIconSize
     val hasDue = customer.outstandingBalance > 0.009
+    val contactLine = remember(customer.phoneNumber, customer.address) {
+        listOf(customer.phoneNumber.trim(), customer.address.trim())
+            .filter { it.isNotBlank() }
+            .joinToString(" • ")
+    }
+    val displayNote = remember(customer.lastPromiseNote, hasDue) {
+        customerDisplayNote(customer)
+    }
+    var showOverflowMenu by remember { mutableStateOf(false) }
 
-    CompactCard(onClick = onOpenProfile) {
-        ScaleSafeSplitRow(
-            leading = {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = customer.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = NurseryColors.DarkInk,
-                        maxLines = if (isLargeScale) 2 else 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (customer.phoneNumber.isNotBlank() || customer.address.isNotBlank()) {
-                        val contactLine = listOf(customer.phoneNumber.trim(), customer.address.trim())
-                            .filter { it.isNotBlank() }
-                            .joinToString(" • ")
+    CompactCard(
+        onClick = onOpenProfile,
+        startAccentColor = if (hasDue) NurseryColors.DueRed else null,
+        modifier = Modifier.heightIn(min = 64.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            CustomerAvatar(
+                name = customer.name,
+                hasDue = hasDue,
+                baseSize = 36.dp
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ScaleSafeSplitRow(
+                    verticalAlignment = Alignment.Top,
+                    leading = {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = customer.name.ifBlank { "Unnamed Customer" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = NurseryColors.DarkInk,
+                                maxLines = if (isLargeScale) 3 else 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (contactLine.isNotEmpty()) {
+                                Text(
+                                    text = contactLine,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NurseryColors.MutedInk,
+                                    maxLines = if (isLargeScale) 2 else 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    },
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (hasDue) {
+                                FilledTonalIconButton(
+                                    onClick = onSettle,
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = NurseryColors.BotanicalGreenLight,
+                                        contentColor = NurseryColors.BotanicalGreen
+                                    ),
+                                    modifier = Modifier.size(touchTargetSize)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Payments,
+                                        contentDescription = "Receive Payment",
+                                        modifier = Modifier.size(iconSize)
+                                    )
+                                }
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { showOverflowMenu = true },
+                                    modifier = Modifier.size(touchTargetSize)
+                                ) {
+                                    Icon(
+                                        Icons.Default.MoreVert,
+                                        contentDescription = "More Options",
+                                        tint = NurseryColors.MutedInk,
+                                        modifier = Modifier.size(iconSize)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showOverflowMenu,
+                                    onDismissRequest = { showOverflowMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Delete Customer", color = NurseryColors.DueRed) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = null,
+                                                tint = NurseryColors.DueRed
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onDelete()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
+
+                if (displayNote != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.StickyNote2,
+                            contentDescription = null,
+                            tint = NurseryColors.MutedInk,
+                            modifier = Modifier.size(13.dp)
+                        )
                         Text(
-                            text = contactLine,
-                            style = MaterialTheme.typography.bodySmall,
+                            text = displayNote,
+                            style = MaterialTheme.typography.labelSmall,
                             color = NurseryColors.MutedInk,
-                            maxLines = if (isLargeScale) 2 else 1,
+                            maxLines = if (isLargeScale) 3 else 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = if (hasDue) {
-                            val promise = customer.lastPromiseNote.trim()
-                            val base = "Due: ${IndianCurrencyFormatter.formatInr(customer.outstandingBalance, currencySymbol)}"
-                            if (promise.isNotBlank()) "$base ($promise)" else base
-                        } else {
-                            "Settled • Total: ${IndianCurrencyFormatter.formatInr(customer.totalPurchased, currencySymbol)}"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (hasDue) NurseryColors.DueRed else NurseryColors.BotanicalGreen,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = if (isLargeScale) 3 else 2,
-                        modifier = Modifier.padding(top = 1.dp)
-                    )
                 }
-            },
-            trailing = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    CustomerStatusPill(hasDue = hasDue)
                     if (hasDue) {
-                        IconButton(onClick = onSettle, modifier = Modifier.size(actionSize)) {
-                            Icon(
-                                Icons.Default.Payments,
-                                contentDescription = "Receive Payment",
-                                tint = NurseryColors.BotanicalGreen,
-                                modifier = Modifier.size(iconSize)
+                        Text(
+                            text = IndianCurrencyFormatter.formatInr(customer.outstandingBalance, currencySymbol),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = NurseryColors.DueRed,
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
+                        if (customer.totalPurchased > 0.009) {
+                            Text(
+                                text = "Total: ${IndianCurrencyFormatter.formatInr(customer.totalPurchased, currencySymbol)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = NurseryColors.MutedInk,
+                                modifier = Modifier.padding(vertical = 2.dp)
                             )
                         }
-                    }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(actionSize)) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = "Delete Customer",
-                            tint = NurseryColors.DueRed,
-                            modifier = Modifier.size(iconSize)
+                    } else {
+                        Text(
+                            text = "Total: ${IndianCurrencyFormatter.formatInr(customer.totalPurchased, currencySymbol)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = NurseryColors.BotanicalGreen,
+                            modifier = Modifier.padding(vertical = 2.dp)
                         )
                     }
-                    Icon(
-                        Icons.Default.ChevronRight,
-                        contentDescription = "Open Profile",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(if (isLargeScale) 22.dp else 18.dp)
-                    )
                 }
             }
-        )
+        }
     }
 }
 
@@ -2838,7 +3172,7 @@ private fun CustomerFormDialog(
     )
 }
 
-private fun filterBillsForCustomer(customer: CustomerProfile, memos: List<CashMemo>): List<CashMemo> {
+internal fun filterBillsForCustomer(customer: CustomerProfile, memos: List<CashMemo>): List<CashMemo> {
     val cPhone = customer.phoneNumber.trim()
     val cName = customer.name.trim()
     return memos.filter { m ->
@@ -2848,7 +3182,7 @@ private fun filterBillsForCustomer(customer: CustomerProfile, memos: List<CashMe
     }.sortedByDescending { it.createdAt }
 }
 
-private fun filterPaymentsForCustomer(customer: CustomerProfile, payments: List<CustomerPayment>): List<CustomerPayment> {
+internal fun filterPaymentsForCustomer(customer: CustomerProfile, payments: List<CustomerPayment>): List<CustomerPayment> {
     val cPhone = customer.phoneNumber.trim()
     val cName = customer.name.trim()
     return payments.filter { p ->
@@ -3188,7 +3522,7 @@ private fun SettleDueDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CustomerProfileHistoryDialog(
+internal fun CustomerProfileHistoryDialog(
     customer: CustomerProfile,
     bills: List<CashMemo>,
     payments: List<CustomerPayment>,
@@ -3206,7 +3540,6 @@ private fun CustomerProfileHistoryDialog(
 ) {
     var paymentsExpanded by rememberSaveable(customer.id) { mutableStateOf(false) }
     var pendingDeletePayment by remember { mutableStateOf<CustomerPayment?>(null) }
-    val billsById = remember(bills) { bills.associateBy { it.id } }
 
     pendingDeletePayment?.let { payment ->
         AlertDialog(
@@ -3238,290 +3571,508 @@ private fun CustomerProfileHistoryDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        CustomerProfileHistoryContent(
+            customer = customer,
+            bills = bills,
+            payments = payments,
+            currencySymbol = currencySymbol,
+            paymentsExpanded = paymentsExpanded,
+            onTogglePayments = { paymentsExpanded = !paymentsExpanded },
+            onRequestDeletePayment = { pendingDeletePayment = it },
+            onDismiss = onDismiss,
+            onEditCustomer = onEditCustomer,
+            onSettleDue = onSettleDue,
+            onRecalculateCustomer = onRecalculateCustomer,
+            onCreateNewBill = onCreateNewBill,
+            onEditBill = onEditBill,
+            onPrintBill = onPrintBill,
+            onShareBillJpeg = onShareBillJpeg,
+            onShareBillPdf = onShareBillPdf
+        )
+    }
+}
+
+@Composable
+internal fun CustomerProfileHistoryContent(
+    customer: CustomerProfile,
+    bills: List<CashMemo>,
+    payments: List<CustomerPayment>,
+    currencySymbol: String,
+    paymentsExpanded: Boolean,
+    onTogglePayments: () -> Unit,
+    onRequestDeletePayment: (CustomerPayment) -> Unit,
+    onDismiss: () -> Unit,
+    onEditCustomer: () -> Unit,
+    onSettleDue: () -> Unit,
+    onRecalculateCustomer: () -> Unit,
+    onCreateNewBill: () -> Unit,
+    onEditBill: (CashMemo) -> Unit,
+    onPrintBill: (CashMemo) -> Unit,
+    onShareBillJpeg: (CashMemo) -> Unit,
+    onShareBillPdf: (CashMemo) -> Unit
+) {
+    val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
+    val hasDue = customer.outstandingBalance > 0.009
+    val actionTouchSize = if (isLargeScale) 48.dp else 44.dp
+    val actionIconSize = if (isLargeScale) CompactTokens.ScaledActionIconSize else CompactTokens.CompactActionIconSize
+    val contactLine = remember(customer.phoneNumber, customer.address) {
+        listOf(customer.phoneNumber.trim(), customer.address.trim())
+            .filter { it.isNotBlank() }
+            .joinToString(" • ")
+    }
+    val displayNote = remember(customer.lastPromiseNote, hasDue) {
+        customerDisplayNote(customer)
+    }
+    val billsById = remember(bills) { bills.associateBy { it.id } }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(12.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = NurseryColors.CreamBackground
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = NurseryColors.CreamBackground
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            // Header with Avatar & Close action
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Header with actions
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                CustomerAvatar(
+                    name = customer.name,
+                    hasDue = hasDue,
+                    baseSize = 40.dp
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(customer.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NurseryColors.DarkInk)
-                        if (customer.phoneNumber.isNotBlank()) {
-                            Text(customer.phoneNumber, style = MaterialTheme.typography.bodySmall, color = NurseryColors.MutedInk)
-                        }
+                    Text(
+                        text = customer.name.ifBlank { "Unnamed Customer" },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = NurseryColors.DarkInk,
+                        maxLines = if (isLargeScale) 3 else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (contactLine.isNotEmpty()) {
+                        Text(
+                            text = contactLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NurseryColors.MutedInk,
+                            maxLines = if (isLargeScale) 2 else 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close")
+                    if (displayNote != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.StickyNote2,
+                                contentDescription = null,
+                                tint = NurseryColors.MutedInk,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = displayNote,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NurseryColors.MutedInk,
+                                maxLines = if (isLargeScale) 2 else 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
-
-                // Balance summary card
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
-                    border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
-                    shape = RoundedCornerShape(10.dp)
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(actionTouchSize)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close")
+                }
+            }
+
+            // Balance summary card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
+                border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (hasDue) "Outstanding Due" else "Account Status",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NurseryColors.MutedInk
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            CustomerStatusPill(hasDue = hasDue, modifier = Modifier.padding(top = 2.dp))
+                            Text(
+                                text = IndianCurrencyFormatter.formatInr(customer.outstandingBalance, currencySymbol),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (hasDue) NurseryColors.DueRed else NurseryColors.BotanicalGreen
+                            )
+                        }
+                    }
+
+                    // Billed & Paid Stat Blocks
+                    if (isLargeScale) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CustomerStatTile(
+                                label = "Billed",
+                                value = IndianCurrencyFormatter.formatInr(customer.totalPurchased, currencySymbol),
+                                valueColor = NurseryColors.DarkInk,
+                                backgroundColor = NurseryColors.CreamBackground,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            CustomerStatTile(
+                                label = "Paid",
+                                value = IndianCurrencyFormatter.formatInr(customer.totalPaid, currencySymbol),
+                                valueColor = NurseryColors.BotanicalGreen,
+                                backgroundColor = NurseryColors.BotanicalGreenLight.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    } else {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column {
-                                Text("Outstanding Due", style = MaterialTheme.typography.labelSmall, color = NurseryColors.MutedInk)
-                                Text(
-                                    text = IndianCurrencyFormatter.formatInr(customer.outstandingBalance, currencySymbol),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (customer.outstandingBalance > 0.009) NurseryColors.DueRed else NurseryColors.BotanicalGreen
-                                )
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            CustomerStatTile(
+                                label = "Billed",
+                                value = IndianCurrencyFormatter.formatInr(customer.totalPurchased, currencySymbol),
+                                valueColor = NurseryColors.DarkInk,
+                                backgroundColor = NurseryColors.CreamBackground,
+                                modifier = Modifier.weight(1f)
+                            )
+                            CustomerStatTile(
+                                label = "Paid",
+                                value = IndianCurrencyFormatter.formatInr(customer.totalPaid, currencySymbol),
+                                valueColor = NurseryColors.BotanicalGreen,
+                                backgroundColor = NurseryColors.BotanicalGreenLight.copy(alpha = 0.45f),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = NurseryColors.OutlineSoft)
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (hasDue) {
+                            Button(
+                                onClick = onSettleDue,
+                                colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.BotanicalGreen),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.heightIn(min = 38.dp)
                             ) {
-                                if (customer.outstandingBalance > 0.009) {
-                                    Button(
-                                        onClick = onSettleDue,
-                                        colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.BotanicalGreen),
-                                        shape = RoundedCornerShape(14.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Text("Receive Payment", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                                    }
-                                }
-                                OutlinedButton(
-                                    onClick = onEditCustomer,
-                                    shape = RoundedCornerShape(14.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text("Edit Profile", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                                }
+                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Receive Payment", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                             }
                         }
-                        Box(
+                        OutlinedButton(
+                            onClick = onEditCustomer,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 38.dp)
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Edit Profile", style = MaterialTheme.typography.labelMedium)
+                        }
+                        TextButton(
+                            onClick = onRecalculateCustomer,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 38.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Recalculate From Bills", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+
+            // Primary CTA
+            Button(
+                onClick = onCreateNewBill,
+                colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Create New Bill For This Customer",
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            OverscrollLazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item(key = "payments_header") {
+                    Surface(
+                        onClick = onTogglePayments,
+                        shape = RoundedCornerShape(10.dp),
+                        color = NurseryColors.PaperSurface,
+                        border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(1.dp)
-                                .background(NurseryColors.OutlineSoft)
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
+                                .heightIn(min = 44.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Billed: ${IndianCurrencyFormatter.formatInr(customer.totalPurchased, currencySymbol, false)}  •  Paid: ${IndianCurrencyFormatter.formatInr(customer.totalPaid, currencySymbol, false)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = NurseryColors.MutedInk,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = "Payments (${payments.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = NurseryColors.Maroon
                             )
-                            TextButton(
-                                onClick = onRecalculateCustomer,
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                modifier = Modifier.heightIn(min = 32.dp)
-                            ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Recalculate From Bills", fontSize = 11.sp, maxLines = 1, softWrap = false)
-                            }
+                            Icon(
+                                imageVector = if (paymentsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (paymentsExpanded) "Collapse Payments" else "Expand Payments",
+                                tint = NurseryColors.Maroon
+                            )
                         }
                     }
                 }
 
-                // New bill button
-                Button(
-                    onClick = onCreateNewBill,
-                    colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Create New Bill For This Customer", fontWeight = FontWeight.Bold)
-                }
-
-                OverscrollLazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item(key = "payments_header") {
-                        Surface(
-                            onClick = { paymentsExpanded = !paymentsExpanded },
-                            shape = RoundedCornerShape(8.dp),
-                            color = NurseryColors.PaperSurface,
-                            border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 44.dp)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Payments (${payments.size})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = NurseryColors.Maroon
-                                )
-                                Icon(
-                                    imageVector = if (paymentsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = if (paymentsExpanded) "Collapse Payments" else "Expand Payments",
-                                    tint = NurseryColors.Maroon
-                                )
-                            }
+                if (paymentsExpanded) {
+                    if (payments.isEmpty()) {
+                        item(key = "payments_empty") {
+                            Text(
+                                text = "No standalone payments recorded yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NurseryColors.MutedInk,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
                         }
-                    }
-
-                    if (paymentsExpanded) {
-                        if (payments.isEmpty()) {
-                            item(key = "payments_empty") {
-                                Text(
-                                    text = "No standalone payments recorded yet.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = NurseryColors.MutedInk,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        } else {
-                            items(payments, key = { "pay_${it.id}" }) { payment ->
-                                val coveredMemos = payment.allocations.mapNotNull { alloc ->
-                                    billsById[alloc.memoId]?.let { "#${it.memoNumber}" }
-                                }.distinct()
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
-                                    border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
-                                    shape = RoundedCornerShape(8.dp)
+                    } else {
+                        items(payments, key = { "pay_${it.id}" }) { payment ->
+                            val coveredMemos = payment.allocations.mapNotNull { alloc ->
+                                billsById[alloc.memoId]?.let { "#${it.memoNumber}" }
+                            }.distinct()
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
+                                border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "${IndianCurrencyFormatter.formatInr(payment.amount, currencySymbol)}  •  ${payment.method}  •  ${payment.date}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NurseryColors.BotanicalGreen
+                                        )
+                                        if (coveredMemos.isNotEmpty()) {
                                             Text(
-                                                text = "${IndianCurrencyFormatter.formatInr(payment.amount, currencySymbol)}  •  ${payment.method}  •  ${payment.date}",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
-                                                color = NurseryColors.BotanicalGreen
-                                            )
-                                            if (coveredMemos.isNotEmpty()) {
-                                                Text(
-                                                    text = "Applied to: ${coveredMemos.joinToString(", ")}",
-                                                    fontSize = 11.sp,
-                                                    color = NurseryColors.MutedInk
-                                                )
-                                            }
-                                            if (payment.note.isNotBlank()) {
-                                                Text(
-                                                    text = payment.note,
-                                                    fontSize = 11.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = { pendingDeletePayment = payment },
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Delete,
-                                                contentDescription = "Delete Payment",
-                                                tint = NurseryColors.DueRed,
-                                                modifier = Modifier.size(16.dp)
+                                                text = "Applied to: ${coveredMemos.joinToString(", ")}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = NurseryColors.MutedInk
                                             )
                                         }
+                                        if (payment.note.isNotBlank()) {
+                                            Text(
+                                                text = payment.note,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { onRequestDeletePayment(payment) },
+                                        modifier = Modifier.size(actionTouchSize)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Delete Payment",
+                                            tint = NurseryColors.DueRed,
+                                            modifier = Modifier.size(actionIconSize)
+                                        )
                                     }
                                 }
                             }
                         }
                     }
+                }
 
-                    item(key = "bills_header") {
-                        Text(
-                            text = "Billing History (${bills.size})",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = NurseryColors.MutedInk,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
+                item(key = "bills_header") {
+                    Text(
+                        text = "Billing History (${bills.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = NurseryColors.MutedInk,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
 
-                    if (bills.isEmpty()) {
-                        item(key = "bills_empty") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "No past cash memos found for this customer.",
-                                    color = NurseryColors.MutedInk,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
+                if (bills.isEmpty()) {
+                    item(key = "bills_empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "No past cash memos found for this customer.",
+                                color = NurseryColors.MutedInk,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center
+                            )
                         }
-                    } else {
-                        items(bills, key = { "bill_${it.id}" }) { bill ->
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
-                                border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
-                                shape = RoundedCornerShape(8.dp)
+                    }
+                } else {
+                    items(bills, key = { "bill_${it.id}" }) { bill ->
+                        val billDue = bill.hasEffectivePendingDue
+                        CompactCard(
+                            startAccentColor = if (billDue) NurseryColors.DueRed else NurseryColors.BotanicalGreen
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Memo #${bill.memoNumber} • ${bill.date}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                ScaleSafeSplitRow(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    leading = {
                                         Text(
-                                            text = "Total: ${IndianCurrencyFormatter.formatInr(bill.totalPayable, currencySymbol)} | Paid: ${IndianCurrencyFormatter.formatInr(bill.effectivePaid, currencySymbol)} | Due: ${IndianCurrencyFormatter.formatInr(bill.effectiveDue, currencySymbol)}",
-                                            fontSize = 11.sp,
-                                            color = if (bill.hasEffectivePendingDue) NurseryColors.DueRed else NurseryColors.BotanicalGreen
+                                            text = "#${bill.memoNumber} • ${bill.date}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NurseryColors.DarkInk,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = if (isLargeScale) 2 else 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    trailing = {
+                                        CustomerStatusPill(
+                                            hasDue = billDue,
+                                            paidLabel = "Paid"
                                         )
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(onClick = { onEditBill(bill) }, modifier = Modifier.size(40.dp)) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Edit Bill", modifier = Modifier.size(16.dp))
-                                        }
-                                        IconButton(onClick = { onPrintBill(bill) }, modifier = Modifier.size(40.dp)) {
-                                            Icon(Icons.Default.Print, contentDescription = "Print Bill", modifier = Modifier.size(16.dp))
-                                        }
-                                        IconButton(onClick = { onShareBillJpeg(bill) }, modifier = Modifier.size(40.dp)) {
-                                            Icon(Icons.Default.Image, contentDescription = "Share JPEG", modifier = Modifier.size(16.dp))
-                                        }
-                                        IconButton(onClick = { onShareBillPdf(bill) }, modifier = Modifier.size(40.dp)) {
-                                            Icon(Icons.Default.FileUpload, contentDescription = "Share PDF", modifier = Modifier.size(16.dp))
-                                        }
+                                )
+
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Total: ${IndianCurrencyFormatter.formatInr(bill.totalPayable, currencySymbol)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = NurseryColors.DarkInk
+                                    )
+                                    Text(
+                                        text = "Paid: ${IndianCurrencyFormatter.formatInr(bill.effectivePaid, currencySymbol)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = NurseryColors.BotanicalGreen
+                                    )
+                                    Text(
+                                        text = "Due: ${IndianCurrencyFormatter.formatInr(bill.effectiveDue, currencySymbol)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = if (billDue) FontWeight.ExtraBold else FontWeight.Normal,
+                                        color = if (billDue) NurseryColors.DueRed else NurseryColors.MutedInk
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = { onEditBill(bill) },
+                                        modifier = Modifier.size(actionTouchSize)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "Edit Bill",
+                                            tint = NurseryColors.Maroon,
+                                            modifier = Modifier.size(actionIconSize)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onPrintBill(bill) },
+                                        modifier = Modifier.size(actionTouchSize)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Print,
+                                            contentDescription = "Print Bill",
+                                            tint = NurseryColors.DarkInk,
+                                            modifier = Modifier.size(actionIconSize)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onShareBillJpeg(bill) },
+                                        modifier = Modifier.size(actionTouchSize)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Image,
+                                            contentDescription = "Share JPEG",
+                                            tint = NurseryColors.DarkInk,
+                                            modifier = Modifier.size(actionIconSize)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onShareBillPdf(bill) },
+                                        modifier = Modifier.size(actionTouchSize)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.FileUpload,
+                                            contentDescription = "Share PDF",
+                                            tint = NurseryColors.DarkInk,
+                                            modifier = Modifier.size(actionIconSize)
+                                        )
                                     }
                                 }
                             }
@@ -3533,12 +4084,49 @@ private fun CustomerProfileHistoryDialog(
     }
 }
 
+@Composable
+private fun CustomerStatTile(
+    label: String,
+    value: String,
+    valueColor: Color,
+    backgroundColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = backgroundColor,
+        border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = NurseryColors.MutedInk
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                color = valueColor
+            )
+        }
+    }
+}
+
 @Preview(name = "Customers Header 320dp 1.0x Collapsed+Badge", showBackground = true, widthDp = 320)
 @Composable
 private fun PreviewCustomersHeaderCollapsed10() {
     CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
         CustomersStickyHeader(
             customerCount = 42,
+            filteredCustomerCount = 24,
             dueCount = 7,
             totalBilled = 125000.0,
             totalDue = 18500.0,
@@ -3560,6 +4148,7 @@ private fun PreviewCustomersHeaderExpanded15() {
     CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.5f)) {
         CustomersStickyHeader(
             customerCount = 42,
+            filteredCustomerCount = 24,
             dueCount = 7,
             totalBilled = 125000.0,
             totalDue = 18500.0,
@@ -3685,6 +4274,282 @@ private fun PreviewPlantRatesHeaderExpanded20() {
             onImportFile = {},
             onExportCsv = {},
             onExportJson = {}
+        )
+    }
+}
+
+private fun samplePreviewCustomers(): List<CustomerProfile> = listOf(
+    CustomerProfile(
+        id = "preview_cust_1",
+        name = "Sample Customer One",
+        phoneNumber = "9000000001",
+        address = "Green Valley Road",
+        outstandingBalance = 4500.0,
+        totalPurchased = 18500.0,
+        totalPaid = 14000.0,
+        lastPromiseNote = "Balance next week"
+    ),
+    CustomerProfile(
+        id = "preview_cust_2",
+        name = "Sample Customer Two",
+        phoneNumber = "9000000002",
+        address = "Orchard Lane",
+        outstandingBalance = 0.0,
+        totalPurchased = 9200.0,
+        totalPaid = 9200.0,
+        lastPromiseNote = "Fully Paid"
+    ),
+    CustomerProfile(
+        id = "preview_cust_3",
+        name = "Sample Wholesale Nursery And Farm Supply Depot",
+        phoneNumber = "9000000003",
+        address = "District Nursery Market",
+        outstandingBalance = 18500.0,
+        totalPurchased = 42000.0,
+        totalPaid = 23500.0,
+        lastPromiseNote = "Carry Forward"
+    ),
+    CustomerProfile(
+        id = "preview_cust_4",
+        name = "",
+        phoneNumber = "",
+        address = "Walk-In Block",
+        outstandingBalance = 0.0,
+        totalPurchased = 1500.0,
+        totalPaid = 1500.0,
+        lastPromiseNote = "Advance cleared"
+    )
+)
+
+private fun samplePreviewBills(): List<CashMemo> = listOf(
+    CashMemo(
+        id = "preview_bill_1",
+        memoNumber = "1024",
+        date = "18/03/2026",
+        customerName = "Sample Customer One",
+        customerMobile = "9000000001",
+        grandTotal = 7500.0,
+        paidAmount = 3000.0,
+        balanceDue = 4500.0
+    ),
+    CashMemo(
+        id = "preview_bill_2",
+        memoNumber = "1018",
+        date = "04/03/2026",
+        customerName = "Sample Customer One",
+        customerMobile = "9000000001",
+        grandTotal = 6000.0,
+        paidAmount = 4000.0,
+        balanceDue = 2000.0,
+        laterPaid = 2000.0
+    ),
+    CashMemo(
+        id = "preview_bill_3",
+        memoNumber = "1009",
+        date = "12/02/2026",
+        customerName = "Sample Customer One",
+        customerMobile = "9000000001",
+        grandTotal = 5000.0,
+        paidAmount = 5000.0,
+        balanceDue = 0.0
+    )
+)
+
+private fun samplePreviewPayments(): List<CustomerPayment> = listOf(
+    CustomerPayment(
+        id = "preview_pay_1",
+        customerId = "preview_cust_1",
+        customerName = "Sample Customer One",
+        customerMobile = "9000000001",
+        amount = 2000.0,
+        method = "UPI",
+        note = "Settled against previous bill",
+        date = "10/03/2026",
+        allocations = listOf(
+            PaymentAllocation(
+                paymentId = "preview_pay_1",
+                memoId = "preview_bill_2",
+                amount = 2000.0
+            )
+        )
+    ),
+    CustomerPayment(
+        id = "preview_pay_2",
+        customerId = "preview_cust_1",
+        customerName = "Sample Customer One",
+        customerMobile = "9000000001",
+        amount = 5000.0,
+        method = "Cash",
+        note = "On-account payment",
+        date = "12/02/2026"
+    )
+)
+
+@Preview(name = "Customer Cards 360dp 1.0x", showBackground = true, widthDp = 360)
+@Composable
+private fun PreviewCustomerCards360_10() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
+        Column(
+            modifier = Modifier
+                .background(NurseryColors.CreamBackground)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            samplePreviewCustomers().forEach { customer ->
+                CustomerCard(
+                    customer = customer,
+                    currencySymbol = "₹",
+                    onOpenProfile = {},
+                    onSettle = {},
+                    onDelete = {}
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "Customer Cards 320dp 1.5x", showBackground = true, widthDp = 320)
+@Composable
+private fun PreviewCustomerCards320_15() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.5f)) {
+        Column(
+            modifier = Modifier
+                .background(NurseryColors.CreamBackground)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            samplePreviewCustomers().take(2).forEach { customer ->
+                CustomerCard(
+                    customer = customer,
+                    currencySymbol = "₹",
+                    onOpenProfile = {},
+                    onSettle = {},
+                    onDelete = {}
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "Customer Cards 320dp 2.0x", showBackground = true, widthDp = 320)
+@Composable
+private fun PreviewCustomerCards320_20() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 2.0f)) {
+        Column(
+            modifier = Modifier
+                .background(NurseryColors.CreamBackground)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            samplePreviewCustomers().take(2).forEach { customer ->
+                CustomerCard(
+                    customer = customer,
+                    currencySymbol = "₹",
+                    onOpenProfile = {},
+                    onSettle = {},
+                    onDelete = {}
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "Customer Profile Dialog 360dp 1.0x", showBackground = true, widthDp = 360, heightDp = 640)
+@Composable
+private fun PreviewCustomerProfileHistory360_10() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
+        CustomerProfileHistoryContent(
+            customer = samplePreviewCustomers().first(),
+            bills = samplePreviewBills(),
+            payments = samplePreviewPayments(),
+            currencySymbol = "₹",
+            paymentsExpanded = true,
+            onTogglePayments = {},
+            onRequestDeletePayment = {},
+            onDismiss = {},
+            onEditCustomer = {},
+            onSettleDue = {},
+            onRecalculateCustomer = {},
+            onCreateNewBill = {},
+            onEditBill = {},
+            onPrintBill = {},
+            onShareBillJpeg = {},
+            onShareBillPdf = {}
+        )
+    }
+}
+
+@Preview(name = "Customer Profile Dialog 320dp 1.0x", showBackground = true, widthDp = 320, heightDp = 640)
+@Composable
+private fun PreviewCustomerProfileHistory320_10() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
+        CustomerProfileHistoryContent(
+            customer = samplePreviewCustomers().first(),
+            bills = samplePreviewBills(),
+            payments = samplePreviewPayments(),
+            currencySymbol = "₹",
+            paymentsExpanded = true,
+            onTogglePayments = {},
+            onRequestDeletePayment = {},
+            onDismiss = {},
+            onEditCustomer = {},
+            onSettleDue = {},
+            onRecalculateCustomer = {},
+            onCreateNewBill = {},
+            onEditBill = {},
+            onPrintBill = {},
+            onShareBillJpeg = {},
+            onShareBillPdf = {}
+        )
+    }
+}
+
+@Preview(name = "Customer Profile Dialog 360dp 1.5x", showBackground = true, widthDp = 360, heightDp = 640)
+@Composable
+private fun PreviewCustomerProfileHistory360_15() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.5f)) {
+        CustomerProfileHistoryContent(
+            customer = samplePreviewCustomers().first(),
+            bills = samplePreviewBills(),
+            payments = samplePreviewPayments(),
+            currencySymbol = "₹",
+            paymentsExpanded = true,
+            onTogglePayments = {},
+            onRequestDeletePayment = {},
+            onDismiss = {},
+            onEditCustomer = {},
+            onSettleDue = {},
+            onRecalculateCustomer = {},
+            onCreateNewBill = {},
+            onEditBill = {},
+            onPrintBill = {},
+            onShareBillJpeg = {},
+            onShareBillPdf = {}
+        )
+    }
+}
+
+@Preview(name = "Customer Profile Dialog 320dp 1.5x", showBackground = true, widthDp = 320, heightDp = 640)
+@Composable
+private fun PreviewCustomerProfileHistory320_15() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.5f)) {
+        CustomerProfileHistoryContent(
+            customer = samplePreviewCustomers().first(),
+            bills = samplePreviewBills(),
+            payments = samplePreviewPayments(),
+            currencySymbol = "₹",
+            paymentsExpanded = false,
+            onTogglePayments = {},
+            onRequestDeletePayment = {},
+            onDismiss = {},
+            onEditCustomer = {},
+            onSettleDue = {},
+            onRecalculateCustomer = {},
+            onCreateNewBill = {},
+            onEditBill = {},
+            onPrintBill = {},
+            onShareBillJpeg = {},
+            onShareBillPdf = {}
         )
     }
 }

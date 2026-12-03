@@ -39,8 +39,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,7 +61,8 @@ data class StatPillItem(
     val label: String,
     val value: String,
     val accentColor: Color,
-    val backgroundColor: Color
+    val backgroundColor: Color,
+    val icon: ImageVector? = null
 )
 
 @Composable
@@ -221,6 +227,7 @@ fun CompactCard(
     modifier: Modifier = Modifier,
     containerColor: Color = NurseryColors.PaperSurface,
     borderColor: Color = NurseryColors.OutlineSoft,
+    startAccentColor: Color? = null,
     contentPadding: PaddingValues = PaddingValues(
         horizontal = CompactTokens.CardHorizontalPadding,
         vertical = CompactTokens.CardVerticalPadding
@@ -228,12 +235,14 @@ fun CompactCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val cardShape = RoundedCornerShape(CompactTokens.CardCornerRadius)
     Surface(
-        shape = RoundedCornerShape(CompactTokens.CardCornerRadius),
+        shape = cardShape,
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
+            .clip(cardShape)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(role = Role.Button, onClick = onClick)
@@ -245,6 +254,19 @@ fun CompactCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (startAccentColor != null) {
+                        Modifier.drawBehind {
+                            drawRect(
+                                color = startAccentColor,
+                                topLeft = Offset.Zero,
+                                size = Size(3.dp.toPx(), size.height)
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(contentPadding),
             verticalArrangement = Arrangement.spacedBy(CompactTokens.CardContentSpacing),
             content = content
@@ -258,14 +280,16 @@ fun StatPill(
     value: String,
     accentColor: Color,
     backgroundColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null
 ) {
     KpiSummaryPill(
         label = label,
         value = value,
         accentColor = accentColor,
         backgroundColor = backgroundColor,
-        modifier = modifier
+        modifier = modifier,
+        icon = icon
     )
 }
 
@@ -287,6 +311,7 @@ fun ScaleSafeKpiRow(
                     value = item.value,
                     accentColor = item.accentColor,
                     backgroundColor = item.backgroundColor,
+                    icon = item.icon,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -304,6 +329,7 @@ fun ScaleSafeKpiRow(
                     value = item.value,
                     accentColor = item.accentColor,
                     backgroundColor = item.backgroundColor,
+                    icon = item.icon,
                     modifier = Modifier
                         .weight(1f, fill = true)
                         .defaultMinSize(minWidth = 128.dp)

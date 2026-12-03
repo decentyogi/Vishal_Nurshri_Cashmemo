@@ -68,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -634,7 +635,8 @@ fun KpiSummaryPill(
     value: String,
     accentColor: Color,
     backgroundColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null
 ) {
     val isLargeScale = com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale.current >=
         com.vishalnursery.cashmemo.ui.theme.CompactTokens.LARGE_SCALE_THRESHOLD
@@ -647,14 +649,27 @@ fun KpiSummaryPill(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = accentColor.copy(alpha = 0.85f),
-                maxLines = if (isLargeScale) 2 else 1,
-                softWrap = isLargeScale,
-                overflow = if (isLargeScale) TextOverflow.Clip else TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accentColor.copy(alpha = 0.85f),
+                    maxLines = if (isLargeScale) 2 else 1,
+                    softWrap = isLargeScale,
+                    overflow = if (isLargeScale) TextOverflow.Clip else TextOverflow.Ellipsis
+                )
+            }
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleSmall,

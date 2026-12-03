@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -135,7 +136,6 @@ import com.vishalnursery.cashmemo.ui.components.SettingsSwitchRow
 import com.vishalnursery.cashmemo.ui.components.SettingsTextField
 import com.vishalnursery.cashmemo.ui.components.SyncActionTile
 import com.vishalnursery.cashmemo.ui.components.UpiQrDialog
-import com.vishalnursery.cashmemo.ui.components.rememberFallbackVerticalOverscrollModifier
 import com.vishalnursery.cashmemo.ui.theme.FontDescriptor
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
 import com.vishalnursery.cashmemo.ui.theme.rememberAnimationsEnabled
@@ -455,16 +455,15 @@ fun SettingsScreen(
     }
 
     val scrollState = rememberScrollState()
-    val (overscrollModifier, _) = rememberFallbackVerticalOverscrollModifier(
-        canScroll = { scrollState.maxValue > 0 }
-    )
 
-    Box(modifier = modifier.fillMaxSize().then(overscrollModifier)) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val minScrollHeight = maxHeight + 1.dp
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding()
                 .verticalScroll(scrollState)
+                .heightIn(min = minScrollHeight)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
                 .padding(bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)

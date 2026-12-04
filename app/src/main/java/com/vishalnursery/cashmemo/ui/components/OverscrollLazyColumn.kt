@@ -13,15 +13,18 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 internal data class VisibleListItemSpan(
     val index: Int,
@@ -120,6 +123,19 @@ private class CountingLazyListScope(
 private const val OVERSCROLL_FILLER_KEY = "__cashmemo_overscroll_filler__"
 private const val OVERSCROLL_FILLER_CONTENT_TYPE = "__cashmemo_overscroll_filler_type__"
 
+private data class FillerGeometryKey(
+    val isFixedHeight: Boolean,
+    val viewportEndOffset: Int,
+    val afterContentPadding: Int,
+    val mainAxisItemSpacing: Int,
+    val realItemsCount: Int
+)
+
+private data class FillerObservation(
+    val key: FillerGeometryKey,
+    val fillerPx: Int?
+)
+
 /**
  * Shared [LazyColumn] wrapper that measures identically to a plain [LazyColumn] (no outer Box)
  * while appending a minimal trailing filler when content is shorter than a fixed-height viewport,
@@ -140,13 +156,33 @@ fun OverscrollLazyColumn(
 ) {
     val density = LocalDensity.current
     val minOverflowPx = remember(density) { with(density) { 1.dp.roundToPx().coerceAtLeast(1) } }
-    val isFixedHeightViewportRef = remember { AtomicBoolean(false) }
-    val realItemsCountRef = remember { AtomicInteger(0) }
+    // Keep layout-phase and content-scope signals outside Compose Snapshot writes so
+    // LazyListItemProvider is never coupled back to state.layoutInfo during measure.
+    val isFixedHeightViewportFlow = remember { MutableStateFlow(false) }
+    val realItemsCountFlow = remember { MutableStateFlow(0) }
+    val fillerPxState = remember { mutableStateOf<Int?>(null) }
 
-    val trailingFillerPxState = remember(state, userScrollEnabled, minOverflowPx) {
-        derivedStateOf {
-            if (!userScrollEnabled) return@derivedStateOf null
-            val info = state.layoutInfo
+    LaunchedEffect(state, userScrollEnabled, minOverflowPx) {
+        if (!userScrollEnabled) {
+            fillerPxState.value = null
+            return@LaunchedEffect
+        }
+        var lastKey: FillerGeometryKey? = null
+        var changesForKey = 0
+        var latchedNull = false
+
+        combine(
+            snapshotFlow { state.layoutInfo },
+            isFixedHeightViewportFlow,
+            realItemsCountFlow
+        ) { info, isFixedHeight, realCount ->
+            val key = FillerGeometryKey(
+                isFixedHeight = isFixedHeight,
+                viewportEndOffset = info.viewportEndOffset,
+                afterContentPadding = info.afterContentPadding,
+                mainAxisItemSpacing = info.mainAxisItemSpacing,
+                realItemsCount = realCount
+            )
             val visibleSpans = info.visibleItemsInfo.map { item ->
                 VisibleListItemSpan(
                     index = item.index,
@@ -154,22 +190,43 @@ fun OverscrollLazyColumn(
                     size = item.size
                 )
             }
-            ShortListOverscrollCalculator.computeTrailingFillerPx(
-                isFixedHeightViewport = isFixedHeightViewportRef.get(),
+            val fillerPx = ShortListOverscrollCalculator.computeTrailingFillerPx(
+                isFixedHeightViewport = isFixedHeight,
                 viewportEndOffset = info.viewportEndOffset,
                 afterContentPadding = info.afterContentPadding,
                 mainAxisItemSpacing = info.mainAxisItemSpacing,
-                realItemsCount = realItemsCountRef.get(),
+                realItemsCount = realCount,
                 visibleItems = visibleSpans,
                 minOverflowPx = minOverflowPx
             )
+            FillerObservation(key = key, fillerPx = fillerPx)
         }
+            .distinctUntilChanged()
+            .collect { observation ->
+                if (observation.key != lastKey) {
+                    lastKey = observation.key
+                    changesForKey = 0
+                    latchedNull = false
+                }
+                val nextTarget = if (latchedNull) null else observation.fillerPx
+                if (fillerPxState.value != nextTarget) {
+                    changesForKey++
+                    if (changesForKey >= 4) {
+                        latchedNull = true
+                        fillerPxState.value = null
+                    } else {
+                        fillerPxState.value = nextTarget
+                    }
+                }
+            }
     }
 
-    val viewportProbeModifier = remember {
+    val viewportProbeModifier = remember(isFixedHeightViewportFlow) {
         Modifier.layout { measurable, constraints ->
             val fixed = constraints.hasBoundedHeight && constraints.minHeight == constraints.maxHeight
-            isFixedHeightViewportRef.set(fixed)
+            if (isFixedHeightViewportFlow.value != fixed) {
+                isFixedHeightViewportFlow.value = fixed
+            }
             val placeable = measurable.measure(constraints)
             layout(placeable.width, placeable.height) {
                 placeable.place(0, 0)
@@ -189,9 +246,12 @@ fun OverscrollLazyColumn(
     ) {
         val countingScope = CountingLazyListScope(this)
         countingScope.content()
-        realItemsCountRef.set(countingScope.itemCount)
+        val count = countingScope.itemCount
+        if (realItemsCountFlow.value != count) {
+            realItemsCountFlow.value = count
+        }
 
-        val fillerPx = trailingFillerPxState.value
+        val fillerPx = fillerPxState.value
         if (fillerPx != null) {
             item(key = OVERSCROLL_FILLER_KEY, contentType = OVERSCROLL_FILLER_CONTENT_TYPE) {
                 val fillerHeight = with(density) { fillerPx.toDp() }

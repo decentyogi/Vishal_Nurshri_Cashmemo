@@ -442,6 +442,23 @@ fun HistoryDashboardScreen(
             }
         }
 
+        val groupedEntries = remember(memos) {
+            memos.groupBy { it.date.ifBlank { "Undated" } }
+                .entries
+                .map { entry ->
+                    Triple(
+                        entry,
+                        DateUtils.parseDdMmYyyyEpochDay(entry.key) ?: Long.MIN_VALUE,
+                        entry.value.maxOfOrNull { it.createdAt } ?: 0L
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<Triple<Map.Entry<String, List<CashMemo>>, Long, Long>> { it.second }
+                        .thenByDescending { it.third }
+                )
+                .map { it.first }
+        }
+
         // --- SCROLLABLE PAGER CONTENT ---
         HorizontalPager(
             state = pagerState,
@@ -450,19 +467,6 @@ fun HistoryDashboardScreen(
                 .weight(1f)
         ) { page ->
             if (page == 0) {
-                val groupedEntries = remember(memos) {
-                    memos.groupBy { it.date.ifBlank { "Undated" } }
-                        .entries
-                        .sortedWith(
-                            compareByDescending<Map.Entry<String, List<CashMemo>>> {
-                                DateUtils.parseDdMmYyyyEpochDay(it.key) ?: Long.MIN_VALUE
-                            }.thenByDescending { entry ->
-                                entry.value.maxOfOrNull { it.createdAt } ?: 0L
-                            }
-                        )
-                        .toList()
-                }
-
                 Column(modifier = Modifier.fillMaxSize()) {
                     CollapsibleHeaderPanel(visible = filtersPanelExpanded) {
                         Surface(

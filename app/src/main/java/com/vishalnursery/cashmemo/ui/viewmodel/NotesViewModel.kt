@@ -56,6 +56,13 @@ class NotesViewModel(
         }
     }
 
+    private data class DecoratedTodo(
+        val task: TodoTask,
+        val dueKey: Long,
+        val priorityRank: Int,
+        val secondaryTime: Long
+    )
+
     init {
         viewModelScope.launch {
             combine(
@@ -80,37 +87,56 @@ class NotesViewModel(
                         .thenByDescending { it.updatedAt }
                 )
 
-                val filteredTodos = allTodos.filter { task ->
+                var pendingTodosCount = 0
+                var overdueTodosCount = 0
+                val decoratedTodos = ArrayList<DecoratedTodo>(allTodos.size)
+                for (task in allTodos) {
+                    val epochDay = if (!task.isDone) DateUtils.parseDdMmYyyyEpochDay(task.dueDate) else null
+                    val isOverdue = !task.isDone && epochDay != null && epochDay < todayDay
+                    if (!task.isDone) {
+                        pendingTodosCount++
+                        if (isOverdue) overdueTodosCount++
+                    }
                     val matchesFilter = when (filter) {
                         TodoFilter.ALL -> true
                         TodoFilter.PENDING -> !task.isDone
-                        TodoFilter.OVERDUE -> !task.isDone && DateUtils.isOverdue(task.dueDate, todayDay)
+                        TodoFilter.OVERDUE -> isOverdue
                         TodoFilter.DONE -> task.isDone
                     }
+                    if (!matchesFilter) continue
                     val matchesQuery = q.isEmpty() ||
                         task.title.lowercase().contains(q) ||
                         task.customerName.lowercase().contains(q) ||
                         task.dueDate.lowercase().contains(q)
-                    matchesFilter && matchesQuery
-                }.sortedWith(
-                    compareBy<TodoTask> { it.isDone }
-                        .thenBy { if (!it.isDone) DateUtils.dateSortKey(it.dueDate) else 0L }
-                        .thenByDescending {
-                            if (!it.isDone) when (it.priority) {
+                    if (matchesQuery) {
+                        val dueKey = if (!task.isDone) (epochDay ?: Long.MAX_VALUE) else 0L
+                        val priorityRank = if (!task.isDone) {
+                            when (task.priority) {
                                 TodoPriority.HIGH -> 3
                                 TodoPriority.MEDIUM -> 2
                                 TodoPriority.LOW -> 1
-                            } else 0
-                        }
-                        .thenByDescending { if (it.isDone) it.doneAt else it.createdAt }
-                )
+                            }
+                        } else 0
+                        val secondaryTime = if (task.isDone) task.doneAt else task.createdAt
+                        decoratedTodos.add(DecoratedTodo(task, dueKey, priorityRank, secondaryTime))
+                    }
+                }
+                if (decoratedTodos.size > 1) {
+                    decoratedTodos.sortWith(
+                        compareBy<DecoratedTodo> { it.task.isDone }
+                            .thenBy { it.dueKey }
+                            .thenByDescending { it.priorityRank }
+                            .thenByDescending { it.secondaryTime }
+                    )
+                }
+                val filteredTodos = decoratedTodos.map { it.task }
 
                 NotesUiState(
                     notes = filteredNotes,
                     todos = filteredTodos,
                     totalNotesCount = allNotes.size,
-                    pendingTodosCount = allTodos.count { !it.isDone },
-                    overdueTodosCount = allTodos.count { !it.isDone && DateUtils.isOverdue(it.dueDate, todayDay) },
+                    pendingTodosCount = pendingTodosCount,
+                    overdueTodosCount = overdueTodosCount,
                     searchQuery = query,
                     todoFilter = filter
                 )

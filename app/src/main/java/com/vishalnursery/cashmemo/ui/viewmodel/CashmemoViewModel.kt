@@ -2709,22 +2709,20 @@ class CashmemoViewModel(
         }
     }
 
-    private fun matchesQueryAndDate(
+    private fun matchesNormalizedQueryAndDate(
         memo: CashMemo,
-        query: String,
-        selectedDate: String
+        normalizedQuery: String,
+        trimmedDate: String
     ): Boolean {
-        val q = query.trim().lowercase()
-        val d = selectedDate.trim()
-        if (d.isNotEmpty() && memo.date.trim() != d) return false
-        if (q.isEmpty()) return true
-        return memo.memoNumber.lowercase().contains(q) ||
-            memo.customerName.lowercase().contains(q) ||
-            memo.customerMobile.lowercase().contains(q) ||
-            memo.customerAddress.lowercase().contains(q) ||
-            memo.date.lowercase().contains(q) ||
-            memo.dueDate.lowercase().contains(q) ||
-            memo.items.any { it.description.lowercase().contains(q) }
+        if (trimmedDate.isNotEmpty() && memo.date.trim() != trimmedDate) return false
+        if (normalizedQuery.isEmpty()) return true
+        return memo.memoNumber.lowercase().contains(normalizedQuery) ||
+            memo.customerName.lowercase().contains(normalizedQuery) ||
+            memo.customerMobile.lowercase().contains(normalizedQuery) ||
+            memo.customerAddress.lowercase().contains(normalizedQuery) ||
+            memo.date.lowercase().contains(normalizedQuery) ||
+            memo.dueDate.lowercase().contains(normalizedQuery) ||
+            memo.items.any { it.description.lowercase().contains(normalizedQuery) }
     }
 
     private fun filterMemos(
@@ -2733,15 +2731,23 @@ class CashmemoViewModel(
         selectedDate: String,
         filter: MemoFilter
     ): List<CashMemo> {
+        val q = query.trim().lowercase()
+        val d = selectedDate.trim()
         return memos.filter { memo ->
             val matchesFilter = when (filter) {
                 MemoFilter.ALL -> true
                 MemoFilter.PENDING_DUE -> memo.hasEffectivePendingDue
                 MemoFilter.PAID -> !memo.hasEffectivePendingDue
             }
-            matchesFilter && matchesQueryAndDate(memo, query, selectedDate)
+            matchesFilter && matchesNormalizedQueryAndDate(memo, q, d)
         }
     }
+
+    private data class DecoratedOrderSortKey(
+        val order: CashMemo,
+        val statusRank: Int,
+        val dueDateKey: Long
+    )
 
     private fun filterOrders(
         orders: List<CashMemo>,
@@ -2749,25 +2755,38 @@ class CashmemoViewModel(
         selectedDate: String,
         filter: OrderFilter
     ): List<CashMemo> {
-        return orders.filter { order ->
+        val q = query.trim().lowercase()
+        val d = selectedDate.trim()
+        val filtered = orders.filter { order ->
             val matchesFilter = when (filter) {
                 OrderFilter.ALL -> true
                 OrderFilter.PENDING -> order.orderStatus == OrderStatus.PENDING
                 OrderFilter.DELIVERED -> order.orderStatus == OrderStatus.DELIVERED
                 OrderFilter.CANCELLED -> order.orderStatus == OrderStatus.CANCELLED
             }
-            matchesFilter && matchesQueryAndDate(order, query, selectedDate)
-        }.sortedWith(
-            compareBy<CashMemo> {
-                when (it.orderStatus) {
+            matchesFilter && matchesNormalizedQueryAndDate(order, q, d)
+        }
+        if (filtered.size <= 1) return filtered
+        return filtered
+            .map { order ->
+                val statusRank = when (order.orderStatus) {
                     OrderStatus.PENDING -> 0
                     OrderStatus.DELIVERED -> 1
                     OrderStatus.CANCELLED -> 2
                 }
-            }.thenBy {
-                if (it.orderStatus == OrderStatus.PENDING) DateUtils.dateSortKey(it.dueDate) else 0L
-            }.thenByDescending { it.createdAt }
-        )
+                val dueKey = if (order.orderStatus == OrderStatus.PENDING) {
+                    DateUtils.dateSortKey(order.dueDate)
+                } else {
+                    0L
+                }
+                DecoratedOrderSortKey(order, statusRank, dueKey)
+            }
+            .sortedWith(
+                compareBy<DecoratedOrderSortKey> { it.statusRank }
+                    .thenBy { it.dueDateKey }
+                    .thenByDescending { it.order.createdAt }
+            )
+            .map { it.order }
     }
 
     private fun CashMemo.toEditorState(isNewDraft: Boolean): EditorUiState {

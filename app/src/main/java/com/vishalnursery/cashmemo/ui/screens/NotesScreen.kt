@@ -108,6 +108,7 @@ import com.vishalnursery.cashmemo.ui.components.CompactTabHeader
 import com.vishalnursery.cashmemo.ui.components.DiscardChangesConfirmDialog
 import com.vishalnursery.cashmemo.ui.components.DraftRestoredChip
 import com.vishalnursery.cashmemo.ui.components.OverscrollLazyColumn
+import com.vishalnursery.cashmemo.ui.components.PagerTabSync
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
 import com.vishalnursery.cashmemo.ui.components.SectionLabel
 import com.vishalnursery.cashmemo.ui.theme.CompactTokens
@@ -138,17 +139,11 @@ fun NotesScreen(
     val pagerState = rememberPagerState(initialPage = notesTab.coerceIn(0, 1)) { 2 }
     val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(notesTab) {
-        val target = notesTab.coerceIn(0, 1)
-        if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(target)
-        }
-    }
-    LaunchedEffect(pagerState.settledPage) {
-        if (pagerState.settledPage != notesTab) {
-            onNotesTabChange(pagerState.settledPage)
-        }
-    }
+    PagerTabSync(
+        pagerState = pagerState,
+        targetTab = notesTab,
+        onTargetTabChange = onNotesTabChange
+    )
 
     val initialNoteDraft = remember(draftStore) { draftStore?.readNoteForm() }
     val initialTodoDraft = remember(draftStore) { draftStore?.readTodoForm() }

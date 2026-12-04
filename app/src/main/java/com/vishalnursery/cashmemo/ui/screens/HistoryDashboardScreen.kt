@@ -69,7 +69,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -107,6 +106,7 @@ import com.vishalnursery.cashmemo.ui.components.DuplicateNumberBottomSheet
 import com.vishalnursery.cashmemo.ui.components.HistorySyncBadge
 import com.vishalnursery.cashmemo.ui.components.KpiSummaryPill
 import com.vishalnursery.cashmemo.ui.components.OverscrollLazyColumn
+import com.vishalnursery.cashmemo.ui.components.PagerTabSync
 import com.vishalnursery.cashmemo.ui.components.PanelToggleButton
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeKpiRow
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
@@ -164,18 +164,11 @@ fun HistoryDashboardScreen(
     val coroutineScope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = historyTab.coerceIn(0, 1)) { 2 }
 
-    LaunchedEffect(historyTab) {
-        val target = historyTab.coerceIn(0, 1)
-        if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(target)
-        }
-    }
-
-    LaunchedEffect(pagerState.settledPage) {
-        if (pagerState.settledPage != historyTab) {
-            onHistoryTabChange(pagerState.settledPage)
-        }
-    }
+    PagerTabSync(
+        pagerState = pagerState,
+        targetTab = historyTab,
+        onTargetTabChange = onHistoryTabChange
+    )
 
     if (showDatePicker) {
         val datePickerState = rememberDatePickerState(
@@ -308,10 +301,13 @@ fun HistoryDashboardScreen(
                         contentColor = NurseryColors.Maroon,
                         modifier = Modifier.heightIn(min = 42.dp),
                         indicator = { tabPositions ->
-                            TabRowDefaults.SecondaryIndicator(
-                                Modifier.tabIndicatorOffset(tabPositions[pagerState.currentPage]),
-                                color = NurseryColors.Maroon
-                            )
+                            val safeIndex = pagerState.currentPage.coerceIn(0, (tabPositions.size - 1).coerceAtLeast(0))
+                            if (tabPositions.isNotEmpty()) {
+                                TabRowDefaults.SecondaryIndicator(
+                                    Modifier.tabIndicatorOffset(tabPositions[safeIndex]),
+                                    color = NurseryColors.Maroon
+                                )
+                            }
                         }
                     ) {
                         Tab(

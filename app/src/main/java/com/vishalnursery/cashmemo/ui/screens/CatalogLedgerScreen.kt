@@ -179,6 +179,7 @@ import com.vishalnursery.cashmemo.ui.components.CompactTabHeader
 import com.vishalnursery.cashmemo.ui.components.DiscardChangesConfirmDialog
 import com.vishalnursery.cashmemo.ui.components.DraftRestoredChip
 import com.vishalnursery.cashmemo.ui.components.OverscrollLazyColumn
+import com.vishalnursery.cashmemo.ui.components.PagerTabSync
 import com.vishalnursery.cashmemo.ui.components.PanelToggleButton
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeKpiRow
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
@@ -334,17 +335,11 @@ fun CatalogLedgerScreen(
     val coroutineScope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = ledgerTab.coerceIn(0, 1)) { 2 }
 
-    LaunchedEffect(ledgerTab) {
-        val target = ledgerTab.coerceIn(0, 1)
-        if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(target)
-        }
-    }
-    LaunchedEffect(pagerState.settledPage) {
-        if (pagerState.settledPage != ledgerTab) {
-            onLedgerTabChange(pagerState.settledPage)
-        }
-    }
+    PagerTabSync(
+        pagerState = pagerState,
+        targetTab = ledgerTab,
+        onTargetTabChange = onLedgerTabChange
+    )
 
     // Hoisted session-persisted header states (default collapsed per opening of Ledger screen)
     var customersPanelExpanded by rememberSaveable { mutableStateOf(false) }

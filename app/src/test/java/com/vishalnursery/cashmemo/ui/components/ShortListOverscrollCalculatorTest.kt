@@ -2,6 +2,7 @@ package com.vishalnursery.cashmemo.ui.components
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShortListOverscrollCalculatorTest {
@@ -165,5 +166,50 @@ class ShortListOverscrollCalculatorTest {
                 minOverflowPx = 3
             )
         )
+    }
+
+    @Test
+    fun fillerCalculationConvergesWithoutOscillationAcrossGeometries() {
+        for (viewport in listOf(800, 1200, 1800)) {
+            for (afterPad in listOf(0, 24, 240)) {
+                for (spacing in listOf(0, 12, 24)) {
+                    for (itemsCount in listOf(0, 1, 2, 4, 8)) {
+                        for (itemH in listOf(120, 300, 700, (viewport - afterPad - 24).coerceAtLeast(1))) {
+                            var filler: Int? = null
+                            var steps = 0
+                            while (steps < 8) {
+                                val visible = mutableListOf<VisibleListItemSpan>()
+                                var y = 0
+                                for (i in 0 until itemsCount) {
+                                    if (y < viewport) {
+                                        visible += VisibleListItemSpan(i, y, itemH)
+                                    }
+                                    y += itemH + spacing
+                                }
+                                if (filler != null && y < viewport) {
+                                    visible += VisibleListItemSpan(itemsCount, y, filler)
+                                }
+                                val next = ShortListOverscrollCalculator.computeTrailingFillerPx(
+                                    isFixedHeightViewport = true,
+                                    viewportEndOffset = viewport,
+                                    afterContentPadding = afterPad,
+                                    mainAxisItemSpacing = spacing,
+                                    realItemsCount = itemsCount,
+                                    visibleItems = visible,
+                                    minOverflowPx = 3
+                                )
+                                steps++
+                                if (next == filler) break
+                                filler = next
+                            }
+                            assertTrue(
+                                "Did not reach fixed point quickly (vp=$viewport,pad=$afterPad,n=$itemsCount,h=$itemH)",
+                                steps <= 2
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

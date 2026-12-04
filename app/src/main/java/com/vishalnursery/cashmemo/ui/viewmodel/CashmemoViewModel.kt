@@ -53,6 +53,8 @@ import com.vishalnursery.cashmemo.domain.util.CustomerMatcher
 import com.vishalnursery.cashmemo.domain.util.DateUtils
 import com.vishalnursery.cashmemo.domain.util.IndianCurrencyFormatter
 import com.vishalnursery.cashmemo.domain.util.ParsedRateRow
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -62,6 +64,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
@@ -76,23 +80,22 @@ class CashmemoViewModel(
     private val geminiService: GeminiVisionService,
     private val syncController: SyncController? = null,
     val draftStore: DraftStore? = null,
-    private val updaterStore: UpdaterPreferencesStore? = null
+    private val updaterStore: UpdaterPreferencesStore? = null,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : ViewModel() {
 
     private val searchQueryFlow = MutableStateFlow("")
     private val selectedHistoryDateFlow = MutableStateFlow("")
     private val historyFilterFlow = MutableStateFlow(MemoFilter.ALL)
     private val orderFilterFlow = MutableStateFlow(OrderFilter.ALL)
-    private val historyTabFlow = MutableStateFlow(0)
 
     private val historyControlsFlow = combine(
         searchQueryFlow,
         selectedHistoryDateFlow,
         historyFilterFlow,
-        orderFilterFlow,
-        historyTabFlow
-    ) { query, date, filter, orderFilter, tab ->
-        HistoryControls(query, date, filter, orderFilter, tab)
+        orderFilterFlow
+    ) { query, date, filter, orderFilter ->
+        HistoryControls(query, date, filter, orderFilter)
     }
 
     private val _uiState = MutableStateFlow(CashmemoUiState())
@@ -128,7 +131,6 @@ class CashmemoViewModel(
                 backStack.addLast(AppDestination.EDITOR)
             }
             val restoredHistoryTab = (nav?.historyTab ?: 0).coerceIn(0, 1)
-            historyTabFlow.value = restoredHistoryTab
 
             if (ed != null && ed.hasUserContent()) {
                 initializedEditorNumber = true
@@ -210,11 +212,13 @@ class CashmemoViewModel(
                     selectedDate = controls.selectedDate,
                     filter = controls.filter,
                     orderFilter = controls.orderFilter,
-                    historyTab = controls.historyTab,
                     stats = stats,
                     orderStats = orderStats
                 )
-            }.collect { data ->
+            }
+                .flowOn(computeDispatcher)
+                .conflate()
+                .collect { data ->
                 _uiState.update { current ->
                     val updatedEditor = if (!initializedEditorNumber && current.editor.editingMemoId == null) {
                         initializedEditorNumber = true
@@ -260,7 +264,6 @@ class CashmemoViewModel(
                         selectedHistoryDate = data.selectedDate,
                         historyFilter = data.filter,
                         orderFilter = data.orderFilter,
-                        historyTab = data.historyTab,
                         dashboardStats = data.stats,
                         orderStats = data.orderStats,
                         editor = updatedEditor.copy(typedNumberTakenHint = refreshedHint)
@@ -424,12 +427,16 @@ class CashmemoViewModel(
     }
 
     fun setLedgerTab(tab: Int) {
-        _uiState.update { it.copy(ledgerTab = tab.coerceIn(0, 1)) }
+        val clamped = tab.coerceIn(0, 1)
+        if (_uiState.value.ledgerTab == clamped) return
+        _uiState.update { it.copy(ledgerTab = clamped) }
         persistNavigationDraft()
     }
 
     fun setNotesTab(tab: Int) {
-        _uiState.update { it.copy(notesTab = tab.coerceIn(0, 1)) }
+        val clamped = tab.coerceIn(0, 1)
+        if (_uiState.value.notesTab == clamped) return
+        _uiState.update { it.copy(notesTab = clamped) }
         persistNavigationDraft()
     }
 
@@ -1838,7 +1845,6 @@ class CashmemoViewModel(
 
     private fun resetEditorAndNavigateToHistory(saved: CashMemo, settings: BusinessSettings) {
         val targetTab = if (saved.isOrder) 1 else 0
-        historyTabFlow.value = targetTab
         val central = _uiState.value.centralSync
         val nextCashNo = if (!saved.isOrder) {
             val used = saved.memoNumber.filter { it.isDigit() }.toIntOrNull()
@@ -1962,8 +1968,9 @@ class CashmemoViewModel(
     }
 
     fun setHistoryTab(tab: Int) {
-        historyTabFlow.value = tab
-        _uiState.update { it.copy(historyTab = tab) }
+        val clamped = tab.coerceIn(0, 1)
+        if (_uiState.value.historyTab == clamped) return
+        _uiState.update { it.copy(historyTab = clamped) }
         persistNavigationDraft()
     }
 
@@ -2702,22 +2709,20 @@ class CashmemoViewModel(
         }
     }
 
-    private fun matchesQueryAndDate(
+    private fun matchesNormalizedQueryAndDate(
         memo: CashMemo,
-        query: String,
-        selectedDate: String
+        normalizedQuery: String,
+        trimmedDate: String
     ): Boolean {
-        val q = query.trim().lowercase()
-        val d = selectedDate.trim()
-        if (d.isNotEmpty() && memo.date.trim() != d) return false
-        if (q.isEmpty()) return true
-        return memo.memoNumber.lowercase().contains(q) ||
-            memo.customerName.lowercase().contains(q) ||
-            memo.customerMobile.lowercase().contains(q) ||
-            memo.customerAddress.lowercase().contains(q) ||
-            memo.date.lowercase().contains(q) ||
-            memo.dueDate.lowercase().contains(q) ||
-            memo.items.any { it.description.lowercase().contains(q) }
+        if (trimmedDate.isNotEmpty() && memo.date.trim() != trimmedDate) return false
+        if (normalizedQuery.isEmpty()) return true
+        return memo.memoNumber.lowercase().contains(normalizedQuery) ||
+            memo.customerName.lowercase().contains(normalizedQuery) ||
+            memo.customerMobile.lowercase().contains(normalizedQuery) ||
+            memo.customerAddress.lowercase().contains(normalizedQuery) ||
+            memo.date.lowercase().contains(normalizedQuery) ||
+            memo.dueDate.lowercase().contains(normalizedQuery) ||
+            memo.items.any { it.description.lowercase().contains(normalizedQuery) }
     }
 
     private fun filterMemos(
@@ -2726,15 +2731,23 @@ class CashmemoViewModel(
         selectedDate: String,
         filter: MemoFilter
     ): List<CashMemo> {
+        val q = query.trim().lowercase()
+        val d = selectedDate.trim()
         return memos.filter { memo ->
             val matchesFilter = when (filter) {
                 MemoFilter.ALL -> true
                 MemoFilter.PENDING_DUE -> memo.hasEffectivePendingDue
                 MemoFilter.PAID -> !memo.hasEffectivePendingDue
             }
-            matchesFilter && matchesQueryAndDate(memo, query, selectedDate)
+            matchesFilter && matchesNormalizedQueryAndDate(memo, q, d)
         }
     }
+
+    private data class DecoratedOrderSortKey(
+        val order: CashMemo,
+        val statusRank: Int,
+        val dueDateKey: Long
+    )
 
     private fun filterOrders(
         orders: List<CashMemo>,
@@ -2742,25 +2755,38 @@ class CashmemoViewModel(
         selectedDate: String,
         filter: OrderFilter
     ): List<CashMemo> {
-        return orders.filter { order ->
+        val q = query.trim().lowercase()
+        val d = selectedDate.trim()
+        val filtered = orders.filter { order ->
             val matchesFilter = when (filter) {
                 OrderFilter.ALL -> true
                 OrderFilter.PENDING -> order.orderStatus == OrderStatus.PENDING
                 OrderFilter.DELIVERED -> order.orderStatus == OrderStatus.DELIVERED
                 OrderFilter.CANCELLED -> order.orderStatus == OrderStatus.CANCELLED
             }
-            matchesFilter && matchesQueryAndDate(order, query, selectedDate)
-        }.sortedWith(
-            compareBy<CashMemo> {
-                when (it.orderStatus) {
+            matchesFilter && matchesNormalizedQueryAndDate(order, q, d)
+        }
+        if (filtered.size <= 1) return filtered
+        return filtered
+            .map { order ->
+                val statusRank = when (order.orderStatus) {
                     OrderStatus.PENDING -> 0
                     OrderStatus.DELIVERED -> 1
                     OrderStatus.CANCELLED -> 2
                 }
-            }.thenBy {
-                if (it.orderStatus == OrderStatus.PENDING) DateUtils.dateSortKey(it.dueDate) else 0L
-            }.thenByDescending { it.createdAt }
-        )
+                val dueKey = if (order.orderStatus == OrderStatus.PENDING) {
+                    DateUtils.dateSortKey(order.dueDate)
+                } else {
+                    0L
+                }
+                DecoratedOrderSortKey(order, statusRank, dueKey)
+            }
+            .sortedWith(
+                compareBy<DecoratedOrderSortKey> { it.statusRank }
+                    .thenBy { it.dueDateKey }
+                    .thenByDescending { it.order.createdAt }
+            )
+            .map { it.order }
     }
 
     private fun CashMemo.toEditorState(isNewDraft: Boolean): EditorUiState {
@@ -2846,8 +2872,7 @@ class CashmemoViewModel(
         val query: String,
         val selectedDate: String,
         val filter: MemoFilter,
-        val orderFilter: OrderFilter,
-        val historyTab: Int
+        val orderFilter: OrderFilter
     )
 
     private data class QuadrupleResult(
@@ -2863,7 +2888,6 @@ class CashmemoViewModel(
         val selectedDate: String,
         val filter: MemoFilter,
         val orderFilter: OrderFilter,
-        val historyTab: Int,
         val stats: DashboardStats,
         val orderStats: OrderStats
     )

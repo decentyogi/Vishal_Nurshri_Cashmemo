@@ -10,6 +10,10 @@ plugins {
 val ciVersionCode: Int = System.getenv("VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
 val ciVersionName: String = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.$ciVersionCode"
 
+val robolectricSdk by configurations.creating {
+    isTransitive = false
+}
+
 android {
     namespace = "com.vishalnursery.cashmemo"
     compileSdk = 35
@@ -79,6 +83,26 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                val robolectricCacheDir = layout.buildDirectory.dir("robolectric-jars").get().asFile
+                it.systemProperty("robolectric.dependency.dir", robolectricCacheDir.absolutePath)
+                it.systemProperty("robolectric.offline", "true")
+                it.doFirst {
+                    robolectricCacheDir.mkdirs()
+                    configurations.getByName("robolectricSdk").resolve().forEach { jar ->
+                        val dest = robolectricCacheDir.resolve(jar.name)
+                        if (!dest.exists()) {
+                            jar.copyTo(dest, overwrite = true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -142,5 +166,12 @@ dependencies {
 
     // Debug Tooling & Unit Tests
     testImplementation("junit:junit:4.13.2")
+    testImplementation(platform("androidx.compose:compose-bom:2025.02.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    robolectricSdk("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation(platform("androidx.compose:compose-bom:2025.02.00"))
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

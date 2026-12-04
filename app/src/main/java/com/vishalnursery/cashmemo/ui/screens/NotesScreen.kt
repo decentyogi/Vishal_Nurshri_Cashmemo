@@ -108,6 +108,7 @@ import com.vishalnursery.cashmemo.ui.components.CompactTabHeader
 import com.vishalnursery.cashmemo.ui.components.DiscardChangesConfirmDialog
 import com.vishalnursery.cashmemo.ui.components.DraftRestoredChip
 import com.vishalnursery.cashmemo.ui.components.OverscrollLazyColumn
+import com.vishalnursery.cashmemo.ui.components.PagerTabSync
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
 import com.vishalnursery.cashmemo.ui.components.SectionLabel
 import com.vishalnursery.cashmemo.ui.theme.CompactTokens
@@ -115,6 +116,59 @@ import com.vishalnursery.cashmemo.ui.theme.LocalAppFontScale
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
 import com.vishalnursery.cashmemo.ui.viewmodel.NotesUiState
 import kotlinx.coroutines.launch
+
+internal data class ClassifiedTodos(
+    val overdue: List<TodoTask> = emptyList(),
+    val today: List<TodoTask> = emptyList(),
+    val tomorrow: List<TodoTask> = emptyList(),
+    val upcoming: List<TodoTask> = emptyList(),
+    val noDue: List<TodoTask> = emptyList(),
+    val done: List<TodoTask> = emptyList(),
+    val overdueIds: Set<String> = emptySet()
+)
+
+internal fun classifyTodos(
+    todos: List<TodoTask>,
+    todayEpochDay: Long
+): ClassifiedTodos {
+    if (todos.isEmpty()) return ClassifiedTodos()
+    val overdue = ArrayList<TodoTask>()
+    val today = ArrayList<TodoTask>()
+    val tomorrow = ArrayList<TodoTask>()
+    val upcoming = ArrayList<TodoTask>()
+    val noDue = ArrayList<TodoTask>()
+    val done = ArrayList<TodoTask>()
+    val overdueIds = HashSet<String>()
+
+    for (task in todos) {
+        if (task.isDone) {
+            done.add(task)
+        } else if (task.dueDate.isBlank()) {
+            noDue.add(task)
+        } else {
+            val day = DateUtils.parseDdMmYyyyEpochDay(task.dueDate)
+            when {
+                day != null && day < todayEpochDay -> {
+                    overdue.add(task)
+                    overdueIds.add(task.id)
+                }
+                day != null && day == todayEpochDay -> today.add(task)
+                day != null && day == todayEpochDay + 1L -> tomorrow.add(task)
+                else -> upcoming.add(task)
+            }
+        }
+    }
+
+    return ClassifiedTodos(
+        overdue = overdue,
+        today = today,
+        tomorrow = tomorrow,
+        upcoming = upcoming,
+        noDue = noDue,
+        done = done,
+        overdueIds = overdueIds
+    )
+}
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -138,17 +192,11 @@ fun NotesScreen(
     val pagerState = rememberPagerState(initialPage = notesTab.coerceIn(0, 1)) { 2 }
     val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(notesTab) {
-        val target = notesTab.coerceIn(0, 1)
-        if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(target)
-        }
-    }
-    LaunchedEffect(pagerState.settledPage) {
-        if (pagerState.settledPage != notesTab) {
-            onNotesTabChange(pagerState.settledPage)
-        }
-    }
+    PagerTabSync(
+        pagerState = pagerState,
+        targetTab = notesTab,
+        onTargetTabChange = onNotesTabChange
+    )
 
     val initialNoteDraft = remember(draftStore) { draftStore?.readNoteForm() }
     val initialTodoDraft = remember(draftStore) { draftStore?.readTodoForm() }
@@ -296,6 +344,11 @@ fun NotesScreen(
             )
         }
 
+        val todayDay = DateUtils.todayEpochDay()
+        val classifiedTodos = remember(notesState.todos, todayDay) {
+            classifyTodos(notesState.todos, todayDay)
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -340,32 +393,6 @@ fun NotesScreen(
                         }
                     }
                 } else {
-                    val todayDay = DateUtils.todayEpochDay()
-                    val overdueTasks = remember(notesState.todos, todayDay) {
-                        notesState.todos.filter { !it.isDone && DateUtils.isOverdue(it.dueDate, todayDay) }
-                    }
-                    val todayTasks = remember(notesState.todos, todayDay) {
-                        notesState.todos.filter { !it.isDone && DateUtils.isToday(it.dueDate, todayDay) }
-                    }
-                    val tomorrowTasks = remember(notesState.todos, todayDay) {
-                        notesState.todos.filter { !it.isDone && DateUtils.isTomorrow(it.dueDate, todayDay) }
-                    }
-                    val upcomingTasks = remember(notesState.todos, todayDay) {
-                        notesState.todos.filter {
-                            !it.isDone &&
-                                it.dueDate.isNotBlank() &&
-                                !DateUtils.isOverdue(it.dueDate, todayDay) &&
-                                !DateUtils.isToday(it.dueDate, todayDay) &&
-                                !DateUtils.isTomorrow(it.dueDate, todayDay)
-                        }
-                    }
-                    val noDueTasks = remember(notesState.todos) {
-                        notesState.todos.filter { !it.isDone && it.dueDate.isBlank() }
-                    }
-                    val doneTasks = remember(notesState.todos) {
-                        notesState.todos.filter { it.isDone }
-                    }
-
                     OverscrollLazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 80.dp),
@@ -438,7 +465,7 @@ fun NotesScreen(
                                 items(tasks, key = { it.id }) { task ->
                                     TodoCard(
                                         task = task,
-                                        isOverdue = !task.isDone && DateUtils.isOverdue(task.dueDate, todayDay),
+                                        isOverdue = classifiedTodos.overdueIds.contains(task.id),
                                         onToggleDone = { onToggleTodoDone(task) },
                                         onClick = {
                                             editingTodoId = task.id
@@ -450,12 +477,12 @@ fun NotesScreen(
                                 }
                             }
 
-                            addSection("overdue", "Overdue", NurseryColors.DueRed, overdueTasks)
-                            addSection("today", "Today", NurseryColors.BotanicalGreen, todayTasks)
-                            addSection("tomorrow", "Tomorrow", NurseryColors.WarningHeader, tomorrowTasks)
-                            addSection("upcoming", "Upcoming", NurseryColors.Maroon, upcomingTasks)
-                            addSection("nodue", "No Due Date", NurseryColors.MutedInk, noDueTasks)
-                            addSection("done", "Completed", NurseryColors.MutedInk, doneTasks)
+                            addSection("overdue", "Overdue", NurseryColors.DueRed, classifiedTodos.overdue)
+                            addSection("today", "Today", NurseryColors.BotanicalGreen, classifiedTodos.today)
+                            addSection("tomorrow", "Tomorrow", NurseryColors.WarningHeader, classifiedTodos.tomorrow)
+                            addSection("upcoming", "Upcoming", NurseryColors.Maroon, classifiedTodos.upcoming)
+                            addSection("nodue", "No Due Date", NurseryColors.MutedInk, classifiedTodos.noDue)
+                            addSection("done", "Completed", NurseryColors.MutedInk, classifiedTodos.done)
                         }
                     }
                 }

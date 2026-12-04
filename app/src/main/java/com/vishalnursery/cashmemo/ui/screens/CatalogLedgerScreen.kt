@@ -179,6 +179,7 @@ import com.vishalnursery.cashmemo.ui.components.CompactTabHeader
 import com.vishalnursery.cashmemo.ui.components.DiscardChangesConfirmDialog
 import com.vishalnursery.cashmemo.ui.components.DraftRestoredChip
 import com.vishalnursery.cashmemo.ui.components.OverscrollLazyColumn
+import com.vishalnursery.cashmemo.ui.components.PagerTabSync
 import com.vishalnursery.cashmemo.ui.components.PanelToggleButton
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeKpiRow
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
@@ -334,17 +335,11 @@ fun CatalogLedgerScreen(
     val coroutineScope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = ledgerTab.coerceIn(0, 1)) { 2 }
 
-    LaunchedEffect(ledgerTab) {
-        val target = ledgerTab.coerceIn(0, 1)
-        if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(target)
-        }
-    }
-    LaunchedEffect(pagerState.settledPage) {
-        if (pagerState.settledPage != ledgerTab) {
-            onLedgerTabChange(pagerState.settledPage)
-        }
-    }
+    PagerTabSync(
+        pagerState = pagerState,
+        targetTab = ledgerTab,
+        onTargetTabChange = onLedgerTabChange
+    )
 
     // Hoisted session-persisted header states (default collapsed per opening of Ledger screen)
     var customersPanelExpanded by rememberSaveable { mutableStateOf(false) }
@@ -724,6 +719,39 @@ fun CatalogLedgerScreen(
             )
         }
 
+        val dueCount = remember(customers) { customers.count { it.outstandingBalance > 0.009 } }
+        val totalBilled = remember(customers) { customers.sumOf { it.totalPurchased } }
+        val totalDue = remember(customers) { customers.sumOf { it.outstandingBalance } }
+        val filteredCustomers = remember(customers, customerSearchQuery, customerFilterMode) {
+            val q = customerSearchQuery.trim().lowercase()
+            customers.filter { cust ->
+                val matchFilter = customerFilterMode == 0 || cust.outstandingBalance > 0.009
+                val matchSearch = q.isEmpty() ||
+                    cust.name.lowercase().contains(q) ||
+                    cust.phoneNumber.lowercase().contains(q) ||
+                    cust.address.lowercase().contains(q)
+                matchFilter && matchSearch
+            }
+        }
+        val distinctCategories = remember(plantRates) {
+            listOf("All") + plantRates.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        }
+        val filteredRates = remember(plantRates, rateSearchQuery, rateSelectedCategory, rateSortOrder) {
+            val q = rateSearchQuery.trim().lowercase()
+            plantRates.filter { rate ->
+                val matchQuery = q.isEmpty() || rate.name.lowercase().contains(q) || rate.category.lowercase().contains(q)
+                val matchCat = rateSelectedCategory == "All" || rate.category.trim().equals(rateSelectedCategory, ignoreCase = true)
+                matchQuery && matchCat
+            }.sortedWith { a, b ->
+                when (rateSortOrder) {
+                    PlantRateSortOrder.A_TO_Z -> a.name.compareTo(b.name, ignoreCase = true)
+                    PlantRateSortOrder.RECENTLY_UPDATED -> b.updatedAt.compareTo(a.updatedAt)
+                    PlantRateSortOrder.PRICE_LOW_HIGH -> a.retailPrice.compareTo(b.retailPrice)
+                    PlantRateSortOrder.PRICE_HIGH_LOW -> b.retailPrice.compareTo(a.retailPrice)
+                }
+            }
+        }
+
         // Horizontal Pager: Page 0 = Customers, Page 1 = Plant Rates
         HorizontalPager(
             state = pagerState,
@@ -734,6 +762,10 @@ fun CatalogLedgerScreen(
             when (pageIndex) {
                 0 -> CustomersTabPage(
                     customers = customers,
+                    filteredCustomers = filteredCustomers,
+                    dueCount = dueCount,
+                    totalBilled = totalBilled,
+                    totalDue = totalDue,
                     settings = settings,
                     searchQuery = customerSearchQuery,
                     onSearchQueryChange = { customerSearchQuery = it },
@@ -755,6 +787,8 @@ fun CatalogLedgerScreen(
                 )
                 1 -> PlantRatesTabPage(
                     plantRates = plantRates,
+                    filteredRates = filteredRates,
+                    distinctCategories = distinctCategories,
                     settings = settings,
                     rateScan = rateScan,
                     searchQuery = rateSearchQuery,
@@ -796,6 +830,10 @@ fun CatalogLedgerScreen(
 @Composable
 private fun CustomersTabPage(
     customers: List<CustomerProfile>,
+    filteredCustomers: List<CustomerProfile>,
+    dueCount: Int,
+    totalBilled: Double,
+    totalDue: Double,
     settings: BusinessSettings,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
@@ -808,22 +846,6 @@ private fun CustomersTabPage(
     onSettle: (CustomerProfile) -> Unit,
     onDelete: (CustomerProfile) -> Unit
 ) {
-    val dueCount = remember(customers) { customers.count { it.outstandingBalance > 0.009 } }
-    val totalBilled = remember(customers) { customers.sumOf { it.totalPurchased } }
-    val totalDue = remember(customers) { customers.sumOf { it.outstandingBalance } }
-
-    val filteredCustomers = remember(customers, searchQuery, filterMode) {
-        val q = searchQuery.trim().lowercase()
-        customers.filter { cust ->
-            val matchFilter = filterMode == 0 || cust.outstandingBalance > 0.009
-            val matchSearch = q.isEmpty() ||
-                cust.name.lowercase().contains(q) ||
-                cust.phoneNumber.lowercase().contains(q) ||
-                cust.address.lowercase().contains(q)
-            matchFilter && matchSearch
-        }
-    }
-
     Column(modifier = Modifier.fillMaxSize()) {
         CustomersStickyHeader(
             customerCount = customers.size,
@@ -1038,6 +1060,8 @@ internal fun CustomersStickyHeader(
 @Composable
 private fun PlantRatesTabPage(
     plantRates: List<PlantRate>,
+    filteredRates: List<PlantRate>,
+    distinctCategories: List<String>,
     settings: BusinessSettings,
     rateScan: RateScanUiState,
     searchQuery: String,
@@ -1061,26 +1085,6 @@ private fun PlantRatesTabPage(
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit
 ) {
-    val distinctCategories = remember(plantRates) {
-        listOf("All") + plantRates.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted()
-    }
-
-    val filteredRates = remember(plantRates, searchQuery, selectedCategory, sortOrder) {
-        val q = searchQuery.trim().lowercase()
-        plantRates.filter { rate ->
-            val matchQuery = q.isEmpty() || rate.name.lowercase().contains(q) || rate.category.lowercase().contains(q)
-            val matchCat = selectedCategory == "All" || rate.category.trim().equals(selectedCategory, ignoreCase = true)
-            matchQuery && matchCat
-        }.sortedWith { a, b ->
-            when (sortOrder) {
-                PlantRateSortOrder.A_TO_Z -> a.name.compareTo(b.name, ignoreCase = true)
-                PlantRateSortOrder.RECENTLY_UPDATED -> b.updatedAt.compareTo(a.updatedAt)
-                PlantRateSortOrder.PRICE_LOW_HIGH -> a.retailPrice.compareTo(b.retailPrice)
-                PlantRateSortOrder.PRICE_HIGH_LOW -> b.retailPrice.compareTo(a.retailPrice)
-            }
-        }
-    }
-
     val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
 
     Column(modifier = Modifier.fillMaxSize()) {

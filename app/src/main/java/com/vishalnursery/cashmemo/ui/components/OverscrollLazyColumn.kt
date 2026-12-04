@@ -22,9 +22,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 internal data class VisibleListItemSpan(
     val index: Int,
@@ -156,10 +156,11 @@ fun OverscrollLazyColumn(
 ) {
     val density = LocalDensity.current
     val minOverflowPx = remember(density) { with(density) { 1.dp.roundToPx().coerceAtLeast(1) } }
-    // Keep layout-phase and content-scope signals outside Compose Snapshot writes so
-    // LazyListItemProvider is never coupled back to state.layoutInfo during measure.
-    val isFixedHeightViewportFlow = remember { MutableStateFlow(false) }
-    val realItemsCountFlow = remember { MutableStateFlow(0) }
+    // Store layout-phase and content-scope signals in plain atomics rather than SnapshotState or
+    // MutableStateFlow so writing inside measure or LazyListIntervalContent never wakes coroutines
+    // or re-enters DerivedState observation synchronously.
+    val isFixedHeightViewportRef = remember { AtomicBoolean(false) }
+    val realItemsCountRef = remember { AtomicInteger(0) }
     val fillerPxState = remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(state, userScrollEnabled, minOverflowPx) {
@@ -171,18 +172,10 @@ fun OverscrollLazyColumn(
         var changesForKey = 0
         var latchedNull = false
 
-        combine(
-            snapshotFlow { state.layoutInfo },
-            isFixedHeightViewportFlow,
-            realItemsCountFlow
-        ) { info, isFixedHeight, realCount ->
-            val key = FillerGeometryKey(
-                isFixedHeight = isFixedHeight,
-                viewportEndOffset = info.viewportEndOffset,
-                afterContentPadding = info.afterContentPadding,
-                mainAxisItemSpacing = info.mainAxisItemSpacing,
-                realItemsCount = realCount
-            )
+        snapshotFlow {
+            val info = state.layoutInfo
+            val isFixedHeight = isFixedHeightViewportRef.get()
+            val realCount = realItemsCountRef.get()
             val visibleSpans = info.visibleItemsInfo.map { item ->
                 VisibleListItemSpan(
                     index = item.index,
@@ -190,16 +183,24 @@ fun OverscrollLazyColumn(
                     size = item.size
                 )
             }
-            val fillerPx = ShortListOverscrollCalculator.computeTrailingFillerPx(
-                isFixedHeightViewport = isFixedHeight,
-                viewportEndOffset = info.viewportEndOffset,
-                afterContentPadding = info.afterContentPadding,
-                mainAxisItemSpacing = info.mainAxisItemSpacing,
-                realItemsCount = realCount,
-                visibleItems = visibleSpans,
-                minOverflowPx = minOverflowPx
+            FillerObservation(
+                key = FillerGeometryKey(
+                    isFixedHeight = isFixedHeight,
+                    viewportEndOffset = info.viewportEndOffset,
+                    afterContentPadding = info.afterContentPadding,
+                    mainAxisItemSpacing = info.mainAxisItemSpacing,
+                    realItemsCount = realCount
+                ),
+                fillerPx = ShortListOverscrollCalculator.computeTrailingFillerPx(
+                    isFixedHeightViewport = isFixedHeight,
+                    viewportEndOffset = info.viewportEndOffset,
+                    afterContentPadding = info.afterContentPadding,
+                    mainAxisItemSpacing = info.mainAxisItemSpacing,
+                    realItemsCount = realCount,
+                    visibleItems = visibleSpans,
+                    minOverflowPx = minOverflowPx
+                )
             )
-            FillerObservation(key = key, fillerPx = fillerPx)
         }
             .distinctUntilChanged()
             .collect { observation ->
@@ -221,12 +222,10 @@ fun OverscrollLazyColumn(
             }
     }
 
-    val viewportProbeModifier = remember(isFixedHeightViewportFlow) {
+    val viewportProbeModifier = remember(isFixedHeightViewportRef) {
         Modifier.layout { measurable, constraints ->
             val fixed = constraints.hasBoundedHeight && constraints.minHeight == constraints.maxHeight
-            if (isFixedHeightViewportFlow.value != fixed) {
-                isFixedHeightViewportFlow.value = fixed
-            }
+            isFixedHeightViewportRef.set(fixed)
             val placeable = measurable.measure(constraints)
             layout(placeable.width, placeable.height) {
                 placeable.place(0, 0)
@@ -246,10 +245,7 @@ fun OverscrollLazyColumn(
     ) {
         val countingScope = CountingLazyListScope(this)
         countingScope.content()
-        val count = countingScope.itemCount
-        if (realItemsCountFlow.value != count) {
-            realItemsCountFlow.value = count
-        }
+        realItemsCountRef.set(countingScope.itemCount)
 
         val fillerPx = fillerPxState.value
         if (fillerPx != null) {

@@ -10,6 +10,8 @@ import com.vishalnursery.cashmemo.domain.model.TodoFilter
 import com.vishalnursery.cashmemo.domain.model.TodoPriority
 import com.vishalnursery.cashmemo.domain.model.TodoTask
 import com.vishalnursery.cashmemo.domain.util.DateUtils
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -17,6 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -31,7 +35,8 @@ data class NotesUiState(
 )
 
 class NotesViewModel(
-    private val repository: NotesRepository
+    private val repository: NotesRepository,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : ViewModel() {
 
     private val searchQueryFlow = MutableStateFlow("")
@@ -109,9 +114,12 @@ class NotesViewModel(
                     searchQuery = query,
                     todoFilter = filter
                 )
-            }.collect { state ->
-                _uiState.value = state
             }
+                .flowOn(computeDispatcher)
+                .conflate()
+                .collect { state ->
+                    _uiState.value = state
+                }
         }
     }
 

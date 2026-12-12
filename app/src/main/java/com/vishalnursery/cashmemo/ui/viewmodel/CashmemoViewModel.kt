@@ -286,6 +286,12 @@ class CashmemoViewModel(
             }
         }
 
+        viewModelScope.launch {
+            repository.customerPhotoMetasFlow.collect { metas ->
+                _uiState.update { it.copy(customerPhotoMetas = metas) }
+            }
+        }
+
         // Silent update check once on cold start
         viewModelScope.launch {
             delay(2500)
@@ -2256,6 +2262,36 @@ class CashmemoViewModel(
                 .onFailure { err -> _events.emit(UiEvent.ShowMessage("Delete failed: ${err.localizedMessage}")) }
         }
     }
+
+    suspend fun getCustomerPhotoBytes(customerId: String): ByteArray? =
+        repository.getCustomerPhotoBytes(customerId)
+
+    suspend fun setCustomerPhoto(customerId: String, imageBytes: ByteArray): Result<Unit> =
+        repository.setCustomerPhoto(customerId, imageBytes)
+
+    suspend fun removeCustomerPhoto(customerId: String): Result<Unit> =
+        repository.removeCustomerPhoto(customerId)
+
+    suspend fun recordBillPayment(
+        customerId: String,
+        billId: String,
+        amount: Double,
+        method: String,
+        date: String,
+        note: String,
+        paymentId: String
+    ): Result<CustomerPayment> = repository.recordCustomerPayment(
+        customerId = customerId,
+        amountPaid = amount,
+        promiseNote = note,
+        method = method,
+        date = date,
+        selectedMemoIds = setOf(billId),
+        paymentId = paymentId
+    )
+
+    suspend fun deletePaymentForUndo(paymentId: String): Result<Unit> =
+        repository.deletePayment(paymentId)
 
     fun recalculateCustomerBalance(customerId: String) {
         viewModelScope.launch {

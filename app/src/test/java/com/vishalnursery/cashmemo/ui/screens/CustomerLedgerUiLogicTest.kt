@@ -6,6 +6,7 @@ import com.vishalnursery.cashmemo.domain.model.CustomerProfile
 import com.vishalnursery.cashmemo.ui.theme.NurseryColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CustomerLedgerUiLogicTest {
@@ -118,5 +119,44 @@ class CustomerLedgerUiLogicTest {
             payments = listOf(oldestPay, unrelatedPay, newestPayByPhone)
         )
         assertEquals(listOf("p2", "p1"), filteredPayments.map { it.id })
+    }
+
+    @Test
+    fun filterTwoDecimalAmountInputAndFormatWorkCorrectly() {
+        assertEquals("", filterTwoDecimalAmountInput(""))
+        assertEquals("0.", filterTwoDecimalAmountInput("."))
+        assertEquals("580", filterTwoDecimalAmountInput("580"))
+        assertEquals("580.25", filterTwoDecimalAmountInput("580.2589"))
+        assertEquals("580.2", filterTwoDecimalAmountInput("580.2.3"))
+        assertEquals("125.50", filterTwoDecimalAmountInput("ab125.50xyz"))
+
+        assertEquals("580", formatTwoDecimalAmount(580.0))
+        assertEquals("580.5", formatTwoDecimalAmount(580.5))
+        assertEquals("580.25", formatTwoDecimalAmount(580.25))
+    }
+
+    @Test
+    fun customerDisplayNoteNeverShowsFullyPaidWhileDueOrDueNoteWhenSettled() {
+        val dueWithBadNote = CustomerProfile(
+            id = "c1",
+            name = "Buyer",
+            outstandingBalance = 580.0,
+            lastPromiseNote = "Fully Paid"
+        )
+        assertEquals("Carry Forward", customerDisplayNote(dueWithBadNote))
+
+        val dueWithCustomNote = dueWithBadNote.copy(lastPromiseNote = "360 today Full paid + 150 Previous")
+        assertEquals("360 today Full paid + 150 Previous", customerDisplayNote(dueWithCustomNote))
+
+        val settledWithCarryNote = CustomerProfile(
+            id = "c2",
+            name = "Buyer",
+            outstandingBalance = 0.0,
+            lastPromiseNote = "Carry Forward"
+        )
+        assertNull(customerDisplayNote(settledWithCarryNote))
+
+        val settledWithStaleDueText = settledWithCarryNote.copy(lastPromiseNote = "500 due next week")
+        assertNull(customerDisplayNote(settledWithStaleDueText))
     }
 }

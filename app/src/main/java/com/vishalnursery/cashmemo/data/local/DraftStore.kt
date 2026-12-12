@@ -207,6 +207,16 @@ data class PendingCustomerPhotoDraft(
 )
 
 @Keep
+data class BillPaymentConfirmDraft(
+    val customerId: String = "",
+    val billId: String = "",
+    val billNumber: String = "",
+    val amountText: String = "",
+    val pendingPaymentId: String = "",
+    val savedAtMs: Long = 0L
+)
+
+@Keep
 data class NoteFormDraft(
     val editingNoteId: String? = null,
     val title: String = "",
@@ -451,6 +461,21 @@ class DraftStore(
 
     fun clearPendingCustomerPhoto() = clearKey(KEY_CUSTOMER_PHOTO)
 
+    // --- Per-Bill Payment Confirmation ---
+    fun scheduleSaveBillPaymentDraft(draft: BillPaymentConfirmDraft) {
+        if (draft.customerId.isBlank() || draft.billId.isBlank()) {
+            clearBillPaymentDraft()
+            return
+        }
+        scheduleWrite(KEY_BILL_PAYMENT) { writeAtomic(KEY_BILL_PAYMENT, draft.copy(savedAtMs = clockMs())) }
+    }
+
+    fun readBillPaymentDraft(): BillPaymentConfirmDraft? =
+        readWithExpiry(KEY_BILL_PAYMENT, BillPaymentConfirmDraft::class.java) { it.savedAtMs }
+            ?.takeIf { it.customerId.isNotBlank() && it.billId.isNotBlank() && it.pendingPaymentId.isNotBlank() }
+
+    fun clearBillPaymentDraft() = clearKey(KEY_BILL_PAYMENT)
+
     // --- Note Form ---
     fun scheduleSaveNoteForm(draft: NoteFormDraft) =
         scheduleWrite(KEY_NOTE_FORM) { writeAtomic(KEY_NOTE_FORM, draft.copy(savedAtMs = clockMs())) }
@@ -537,6 +562,7 @@ class DraftStore(
         readPlantRateForm()
         clearSettleDue()
         readPendingCustomerPhoto()
+        readBillPaymentDraft()
         readNoteForm()
         readTodoForm()
         readScannerDialog()
@@ -644,6 +670,7 @@ class DraftStore(
         private const val KEY_PLANT_RATE_FORM = "plant_rate_form"
         private const val KEY_SETTLE_DUE = "settle_due"
         private const val KEY_CUSTOMER_PHOTO = "customer_photo_pending"
+        private const val KEY_BILL_PAYMENT = "bill_payment_confirm"
         private const val KEY_NOTE_FORM = "note_form"
         private const val KEY_TODO_FORM = "todo_form"
         private const val KEY_SCANNER = "scanner_dialog"

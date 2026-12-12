@@ -174,6 +174,7 @@ data class CashmemoUiState(
     val historyFilter: MemoFilter = MemoFilter.ALL,
     val dashboardStats: DashboardStats = DashboardStats(),
     val customers: List<CustomerProfile> = emptyList(),
+    val customerPhotoMetas: Map<String, Long> = emptyMap(),
     val payments: List<CustomerPayment> = emptyList(),
     val plantRates: List<PlantRate> = emptyList(),
     val isSyncing: Boolean = false,

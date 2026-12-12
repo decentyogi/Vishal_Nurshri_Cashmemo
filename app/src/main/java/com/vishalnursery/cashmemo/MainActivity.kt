@@ -542,6 +542,10 @@ fun CashmemoAppRoot(
 
                 AppDestination.LEDGER -> CatalogLedgerScreen(
                     customers = uiState.customers,
+                    customerPhotoMetas = uiState.customerPhotoMetas,
+                    loadCustomerPhotoBytes = viewModel::getCustomerPhotoBytes,
+                    onSetCustomerPhoto = viewModel::setCustomerPhoto,
+                    onRemoveCustomerPhoto = viewModel::removeCustomerPhoto,
                     memos = uiState.allMemos,
                     payments = uiState.payments,
                     plantRates = uiState.plantRates,
@@ -569,6 +573,8 @@ fun CashmemoAppRoot(
                     onOpenSettings = { viewModel.navigateTo(AppDestination.SETTINGS) },
                     onSaveCustomer = viewModel::saveCustomer,
                     onReceivePayment = viewModel::receiveCustomerPayment,
+                    onRecordBillPayment = viewModel::recordBillPayment,
+                    onUndoBillPayment = viewModel::deletePaymentForUndo,
                     onDeletePayment = viewModel::deleteCustomerPayment,
                     onRecalculateCustomer = viewModel::recalculateCustomerBalance,
                     onDeleteCustomer = viewModel::deleteCustomer,

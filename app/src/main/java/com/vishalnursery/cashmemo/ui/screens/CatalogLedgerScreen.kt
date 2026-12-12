@@ -7,11 +7,16 @@
 package com.vishalnursery.cashmemo.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.Settings
+import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,6 +76,7 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PeopleOutline
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Refresh
@@ -101,9 +107,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -112,12 +124,14 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
@@ -134,6 +148,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -145,10 +160,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.vishalnursery.cashmemo.data.local.BillPaymentConfirmDraft
 import com.vishalnursery.cashmemo.data.local.CustomerFormDraft
+import com.vishalnursery.cashmemo.data.local.CustomerPhotoProcessor
 import com.vishalnursery.cashmemo.data.local.DraftStore
+import com.vishalnursery.cashmemo.data.local.PendingCustomerPhotoDraft
 import com.vishalnursery.cashmemo.data.local.PlantRateFormDraft
 import com.vishalnursery.cashmemo.data.local.SettleDueDraft
 import com.vishalnursery.cashmemo.data.repository.PlantRateImportPolicy
@@ -203,6 +222,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 
 enum class PlantRateSortOrder(val label: String) {
     A_TO_Z("Name (A To Z)"),
@@ -292,6 +312,63 @@ internal fun customerDisplayNote(customer: CustomerProfile): String? {
     }
 }
 
+internal object CustomerPhotoBitmapCache {
+    private val lock = Any()
+    private val cache = object : LruCache<String, Bitmap>(64) {}
+
+    fun get(customerId: String, updatedAt: Long): Bitmap? {
+        if (customerId.isBlank() || updatedAt <= 0L) return null
+        return synchronized(lock) { cache.get("$customerId:$updatedAt") }
+    }
+
+    fun put(customerId: String, updatedAt: Long, bitmap: Bitmap) {
+        if (customerId.isBlank() || updatedAt <= 0L) return
+        synchronized(lock) { cache.put("$customerId:$updatedAt", bitmap) }
+    }
+}
+
+internal fun filterTwoDecimalAmountInput(raw: String): String {
+    if (raw.isEmpty()) return ""
+    val out = StringBuilder(raw.length)
+    var seenDot = false
+    var decimals = 0
+    for (ch in raw) {
+        when {
+            ch in '0'..'9' -> {
+                if (seenDot) {
+                    if (decimals < 2) {
+                        out.append(ch)
+                        decimals++
+                    }
+                } else {
+                    out.append(ch)
+                }
+            }
+            ch == '.' && !seenDot -> {
+                seenDot = true
+                if (out.isEmpty()) out.append('0')
+                out.append('.')
+            }
+        }
+    }
+    return out.toString()
+}
+
+internal fun formatTwoDecimalAmount(amount: Double): String {
+    val clean = round2(maxOf(0.0, amount))
+    return if (clean % 1.0 == 0.0) {
+        clean.toLong().toString()
+    } else {
+        String.format(Locale.US, "%.2f", clean).trimEnd('0').trimEnd('.')
+    }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CatalogLedgerScreen(
@@ -301,6 +378,10 @@ fun CatalogLedgerScreen(
     plantRates: List<PlantRate>,
     settings: BusinessSettings,
     rateScan: RateScanUiState,
+    customerPhotoMetas: Map<String, Long> = emptyMap(),
+    loadCustomerPhotoBytes: suspend (String) -> ByteArray? = { null },
+    onSetCustomerPhoto: suspend (String, ByteArray) -> Result<Unit> = { _, _ -> Result.success(Unit) },
+    onRemoveCustomerPhoto: suspend (String) -> Result<Unit> = { Result.success(Unit) },
     ledgerTab: Int = 0,
     onLedgerTabChange: (Int) -> Unit = {},
     selectedCustomerId: String? = null,
@@ -322,7 +403,11 @@ fun CatalogLedgerScreen(
     onClearRateScanError: () -> Unit,
     onOpenSettings: () -> Unit,
     onSaveCustomer: (CustomerProfile) -> Unit,
-    onReceivePayment: (String, Double, String, String, String, Set<String>?) -> Unit,
+    onReceivePayment: (String, Double, String, String, String, Set<String>?) -> Unit = { _, _, _, _, _, _ -> },
+    onRecordBillPayment: suspend (customerId: String, billId: String, amount: Double, method: String, date: String, note: String, paymentId: String) -> Result<CustomerPayment> = { _, _, _, _, _, _, _ ->
+        Result.failure(IllegalStateException("Payment handler unavailable"))
+    },
+    onUndoBillPayment: suspend (String) -> Result<Unit> = { Result.success(Unit) },
     onDeletePayment: (String) -> Unit,
     onRecalculateCustomer: (String) -> Unit,
     onDeleteCustomer: (String) -> Unit,
@@ -362,15 +447,15 @@ fun CatalogLedgerScreen(
     // Initial DraftStore reads for dialogs restored after process death
     val initialCustDraft = remember(draftStore) { draftStore?.readCustomerForm() }
     val initialRateDraft = remember(draftStore) { draftStore?.readPlantRateForm() }
-    val initialSettleDraft = remember(draftStore) { draftStore?.readSettleDue() }
+    LaunchedEffect(draftStore) {
+        draftStore?.clearSettleDue()
+        CustomerPhotoProcessor.pruneStaleTempFiles(context)
+    }
 
     // Dialog & Flow States (rememberSaveable + DraftStore)
     var showCustomerFormDialog by rememberSaveable { mutableStateOf(initialCustDraft != null) }
     var editingCustomerId by rememberSaveable { mutableStateOf(initialCustDraft?.editingCustomerId) }
     var custDraftRestored by rememberSaveable { mutableStateOf(initialCustDraft != null) }
-
-    var settleTargetCustomerId by rememberSaveable { mutableStateOf(initialSettleDraft?.customerId) }
-    var settleDraftRestored by rememberSaveable { mutableStateOf(initialSettleDraft != null) }
 
     var showPlantRateDialog by rememberSaveable { mutableStateOf(initialRateDraft != null) }
     var editingPlantRateId by rememberSaveable { mutableStateOf(initialRateDraft?.editingRateId) }
@@ -479,44 +564,6 @@ fun CatalogLedgerScreen(
                 editingCustomerId = null
             }
         )
-    }
-
-    settleTargetCustomerId?.let { targetId ->
-        val customer = customers.firstOrNull { it.id == targetId }
-        if (customer != null) {
-            val customerBills = remember(customer, memos) {
-                filterBillsForCustomer(customer, memos)
-            }
-            SettleDueDialog(
-                customer = customer,
-                customerBills = customerBills,
-                currencySymbol = settings.currencySymbol,
-                restoredDraft = if (settleDraftRestored && initialSettleDraft?.customerId == customer.id) initialSettleDraft else null,
-                onDraftChange = { amt, method, date, note, billIds ->
-                    draftStore?.scheduleSaveSettleDue(
-                        SettleDueDraft(
-                            customerId = customer.id,
-                            amountText = amt,
-                            method = method,
-                            date = date,
-                            note = note,
-                            selectedBillIds = billIds.toList()
-                        )
-                    )
-                },
-                onDismiss = {
-                    draftStore?.clearSettleDue()
-                    settleDraftRestored = false
-                    settleTargetCustomerId = null
-                },
-                onConfirm = { amount, method, date, note, selectedMemoIds ->
-                    onReceivePayment(customer.id, amount, method, date, note, selectedMemoIds)
-                    draftStore?.clearSettleDue()
-                    settleDraftRestored = false
-                    settleTargetCustomerId = null
-                }
-            )
-        }
     }
 
     // Modal: Plant Rate Dialog (Add / Edit)
@@ -683,23 +730,36 @@ fun CatalogLedgerScreen(
                 bills = customerBills,
                 payments = customerPayments,
                 currencySymbol = settings.currencySymbol,
-                onDismiss = { onSelectedCustomerIdChange(null) },
+                photoUpdatedAt = customerPhotoMetas[customer.id] ?: 0L,
+                draftStore = draftStore,
+                loadCustomerPhotoBytes = loadCustomerPhotoBytes,
+                onSetCustomerPhoto = { bytes -> onSetCustomerPhoto(customer.id, bytes) },
+                onRemoveCustomerPhoto = { onRemoveCustomerPhoto(customer.id) },
+                onDismiss = {
+                    draftStore?.clearBillPaymentDraft()
+                    draftStore?.clearPendingCustomerPhoto()
+                    onSelectedCustomerIdChange(null)
+                },
                 onEditCustomer = {
                     editingCustomerId = customer.id
                     custDraftRestored = false
                     showCustomerFormDialog = true
                 },
-                onSettleDue = {
-                    settleDraftRestored = false
-                    settleTargetCustomerId = customer.id
+                onRecordBillPayment = { billId, amount, method, date, note, paymentId ->
+                    onRecordBillPayment(customer.id, billId, amount, method, date, note, paymentId)
                 },
+                onUndoBillPayment = onUndoBillPayment,
                 onDeletePayment = onDeletePayment,
                 onRecalculateCustomer = { onRecalculateCustomer(customer.id) },
                 onCreateNewBill = {
+                    draftStore?.clearBillPaymentDraft()
+                    draftStore?.clearPendingCustomerPhoto()
                     onSelectedCustomerIdChange(null)
                     onCreateBillForCustomer(customer)
                 },
                 onEditBill = { bill ->
+                    draftStore?.clearBillPaymentDraft()
+                    draftStore?.clearPendingCustomerPhoto()
                     onSelectedCustomerIdChange(null)
                     onEditMemo(bill)
                 },
@@ -769,6 +829,8 @@ fun CatalogLedgerScreen(
                 0 -> CustomersTabPage(
                     customers = customers,
                     filteredCustomers = filteredCustomers,
+                    customerPhotoMetas = customerPhotoMetas,
+                    loadCustomerPhotoBytes = loadCustomerPhotoBytes,
                     dueCount = dueCount,
                     totalBilled = totalBilled,
                     totalDue = totalDue,
@@ -785,10 +847,6 @@ fun CatalogLedgerScreen(
                         showCustomerFormDialog = true
                     },
                     onOpenProfile = { onSelectedCustomerIdChange(it.id) },
-                    onSettle = {
-                        settleDraftRestored = false
-                        settleTargetCustomerId = it.id
-                    },
                     onDelete = { deletingCustomerId = it.id }
                 )
                 1 -> PlantRatesTabPage(
@@ -837,6 +895,8 @@ fun CatalogLedgerScreen(
 private fun CustomersTabPage(
     customers: List<CustomerProfile>,
     filteredCustomers: List<CustomerProfile>,
+    customerPhotoMetas: Map<String, Long>,
+    loadCustomerPhotoBytes: suspend (String) -> ByteArray?,
     dueCount: Int,
     totalBilled: Double,
     totalDue: Double,
@@ -849,7 +909,6 @@ private fun CustomersTabPage(
     onTogglePanel: () -> Unit,
     onAddCustomer: () -> Unit,
     onOpenProfile: (CustomerProfile) -> Unit,
-    onSettle: (CustomerProfile) -> Unit,
     onDelete: (CustomerProfile) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -904,8 +963,9 @@ private fun CustomersTabPage(
                     CustomerCard(
                         customer = customer,
                         currencySymbol = settings.currencySymbol,
+                        photoUpdatedAt = customerPhotoMetas[customer.id] ?: 0L,
+                        loadCustomerPhotoBytes = loadCustomerPhotoBytes,
                         onOpenProfile = { onOpenProfile(customer) },
-                        onSettle = { onSettle(customer) },
                         onDelete = { onDelete(customer) }
                     )
                 }
@@ -2827,34 +2887,115 @@ private fun EmptyLedgerNotice(
 internal fun CustomerAvatar(
     name: String,
     hasDue: Boolean,
-    baseSize: Dp = 36.dp
+    baseSize: Dp = 36.dp,
+    customerId: String = "",
+    photoUpdatedAt: Long = 0L,
+    loadPhotoBytes: (suspend (String) -> ByteArray?)? = null,
+    previewBitmap: Bitmap? = null,
+    showCameraBadge: Boolean = false,
+    onClick: (() -> Unit)? = null
 ) {
     val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
     val avatarSize = if (isLargeScale) maxOf(baseSize, 44.dp) else baseSize
     val initials = CustomerAvatarUtils.initialsFor(name)
     val colors = CustomerAvatarUtils.colorsFor(name = name, hasDue = hasDue)
-    Surface(
-        shape = CircleShape,
-        color = colors.background,
-        border = BorderStroke(1.dp, colors.content.copy(alpha = 0.22f)),
-        modifier = Modifier.size(avatarSize)
+
+    val decodedBitmap by produceState<Bitmap?>(
+        initialValue = previewBitmap ?: CustomerPhotoBitmapCache.get(customerId, photoUpdatedAt),
+        key1 = previewBitmap,
+        key2 = customerId,
+        key3 = photoUpdatedAt
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (initials.isNotEmpty()) {
-                Text(
-                    text = initials,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.content,
-                    maxLines = 1
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.Person,
-                    contentDescription = null,
-                    tint = colors.content,
-                    modifier = Modifier.size(avatarSize * 0.54f)
-                )
+        if (previewBitmap != null) {
+            value = previewBitmap
+            return@produceState
+        }
+        if (photoUpdatedAt <= 0L || customerId.isBlank() || loadPhotoBytes == null) {
+            value = null
+            return@produceState
+        }
+        val cached = CustomerPhotoBitmapCache.get(customerId, photoUpdatedAt)
+        if (cached != null) {
+            value = cached
+            return@produceState
+        }
+        val bmp = withContext(Dispatchers.IO) {
+            loadPhotoBytes(customerId)?.let { CustomerPhotoProcessor.decodeDisplayBitmap(it) }
+        }
+        if (bmp != null) {
+            CustomerPhotoBitmapCache.put(customerId, photoUpdatedAt, bmp)
+        }
+        value = bmp
+    }
+
+    val containerModifier = if (onClick != null) {
+        Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(CircleShape)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Customer Photo",
+                onClick = onClick
+            )
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = containerModifier,
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = colors.background,
+            border = BorderStroke(1.dp, colors.content.copy(alpha = 0.25f)),
+            modifier = Modifier.size(avatarSize)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                val activeBitmap = decodedBitmap
+                if (activeBitmap != null) {
+                    Image(
+                        bitmap = activeBitmap.asImageBitmap(),
+                        contentDescription = "Customer Photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (initials.isNotEmpty()) {
+                    Text(
+                        text = initials,
+                        style = if (avatarSize >= 50.dp) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.content,
+                        maxLines = 1
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = null,
+                        tint = colors.content,
+                        modifier = Modifier.size(avatarSize * 0.54f)
+                    )
+                }
+            }
+        }
+        if (showCameraBadge) {
+            Surface(
+                shape = CircleShape,
+                color = NurseryColors.PaperSurface,
+                border = BorderStroke(1.5.dp, NurseryColors.CreamBackground),
+                shadowElevation = 1.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(22.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.CameraAlt,
+                        contentDescription = "Change Customer Photo",
+                        tint = NurseryColors.Maroon,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
         }
     }
@@ -2906,8 +3047,10 @@ internal fun CustomerCard(
     customer: CustomerProfile,
     currencySymbol: String,
     onOpenProfile: () -> Unit,
-    onSettle: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    photoUpdatedAt: Long = 0L,
+    loadCustomerPhotoBytes: (suspend (String) -> ByteArray?)? = null,
+    previewPhotoBitmap: Bitmap? = null
 ) {
     val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
     val touchTargetSize = if (isLargeScale) 48.dp else 44.dp
@@ -2938,92 +3081,77 @@ internal fun CustomerCard(
             CustomerAvatar(
                 name = customer.name,
                 hasDue = hasDue,
-                baseSize = 36.dp
+                baseSize = 36.dp,
+                customerId = customer.id,
+                photoUpdatedAt = photoUpdatedAt,
+                loadPhotoBytes = loadCustomerPhotoBytes,
+                previewBitmap = previewPhotoBitmap
             )
 
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                ScaleSafeSplitRow(
-                    verticalAlignment = Alignment.Top,
-                    leading = {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = customer.name.ifBlank { "Unnamed Customer" },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = NurseryColors.DarkInk,
+                            maxLines = if (isLargeScale) 3 else 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (contactLine.isNotEmpty()) {
                             Text(
-                                text = customer.name.ifBlank { "Unnamed Customer" },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = NurseryColors.DarkInk,
-                                maxLines = if (isLargeScale) 3 else 2,
+                                text = contactLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NurseryColors.MutedInk,
+                                maxLines = if (isLargeScale) 2 else 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (contactLine.isNotEmpty()) {
-                                Text(
-                                    text = contactLine,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = NurseryColors.MutedInk,
-                                    maxLines = if (isLargeScale) 2 else 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    },
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (hasDue) {
-                                FilledTonalIconButton(
-                                    onClick = onSettle,
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = NurseryColors.BotanicalGreenLight,
-                                        contentColor = NurseryColors.BotanicalGreen
-                                    ),
-                                    modifier = Modifier.size(touchTargetSize)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Payments,
-                                        contentDescription = "Receive Payment",
-                                        modifier = Modifier.size(iconSize)
-                                    )
-                                }
-                            }
-                            Box {
-                                IconButton(
-                                    onClick = { showOverflowMenu = true },
-                                    modifier = Modifier.size(touchTargetSize)
-                                ) {
-                                    Icon(
-                                        Icons.Default.MoreVert,
-                                        contentDescription = "More Options",
-                                        tint = NurseryColors.MutedInk,
-                                        modifier = Modifier.size(iconSize)
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showOverflowMenu,
-                                    onDismissRequest = { showOverflowMenu = false }
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Delete Customer", color = NurseryColors.DueRed) },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Default.Delete,
-                                                contentDescription = null,
-                                                tint = NurseryColors.DueRed
-                                            )
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onDelete()
-                                        }
-                                    )
-                                }
-                            }
                         }
                     }
-                )
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.size(touchTargetSize)
+                        ) {
+                            Icon(
+                                Icons.Default.MoreVert,
+                                contentDescription = "More Options",
+                                tint = NurseryColors.MutedInk,
+                                modifier = Modifier.size(iconSize)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Delete Customer", color = NurseryColors.DueRed) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = NurseryColors.DueRed
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onDelete()
+                                }
+                            )
+                        }
+                    }
+                }
 
                 if (displayNote != null) {
                     Row(
@@ -3233,6 +3361,7 @@ private fun formatUtcMillisDdMmYyyy(millis: Long): String {
     }.format(Date(millis))
 }
 
+@Suppress("UNUSED")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettleDueDialog(
@@ -3543,16 +3672,24 @@ private fun SettleDueDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun CustomerProfileHistoryDialog(
     customer: CustomerProfile,
     bills: List<CashMemo>,
     payments: List<CustomerPayment>,
     currencySymbol: String,
+    photoUpdatedAt: Long = 0L,
+    draftStore: DraftStore? = null,
+    loadCustomerPhotoBytes: suspend (String) -> ByteArray? = { null },
+    onSetCustomerPhoto: suspend (ByteArray) -> Result<Unit> = { Result.success(Unit) },
+    onRemoveCustomerPhoto: suspend () -> Result<Unit> = { Result.success(Unit) },
     onDismiss: () -> Unit,
     onEditCustomer: () -> Unit,
-    onSettleDue: () -> Unit,
+    onRecordBillPayment: suspend (billId: String, amount: Double, method: String, date: String, note: String, paymentId: String) -> Result<CustomerPayment> = { _, _, _, _, _, _ ->
+        Result.failure(IllegalStateException("Payment handler unavailable"))
+    },
+    onUndoBillPayment: suspend (String) -> Result<Unit> = { Result.success(Unit) },
     onDeletePayment: (String) -> Unit,
     onRecalculateCustomer: () -> Unit,
     onCreateNewBill: () -> Unit,
@@ -3561,9 +3698,194 @@ internal fun CustomerProfileHistoryDialog(
     onShareBillJpeg: (CashMemo) -> Unit,
     onShareBillPdf: (CashMemo) -> Unit
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val profileSnackbarHostState = remember { SnackbarHostState() }
+
+    val initialPhotoDraft = remember(draftStore, customer.id) {
+        draftStore?.readPendingCustomerPhoto()?.takeIf { it.customerId == customer.id }
+    }
+    val initialBillPayDraft = remember(draftStore, customer.id) {
+        draftStore?.readBillPaymentDraft()?.takeIf { it.customerId == customer.id }
+    }
+
     var paymentsExpanded by rememberSaveable(customer.id) { mutableStateOf(false) }
     var pendingDeletePayment by remember { mutableStateOf<CustomerPayment?>(null) }
 
+    // Photo capture / preview states (restored across rotation & process death)
+    var showPhotoSheet by rememberSaveable(customer.id) { mutableStateOf(false) }
+    var showRemovePhotoConfirm by rememberSaveable(customer.id) {
+        mutableStateOf(initialPhotoDraft?.showRemoveConfirm == true)
+    }
+    var pendingCapturePath by rememberSaveable(customer.id) {
+        mutableStateOf(initialPhotoDraft?.captureFilePath ?: "")
+    }
+    var pendingPreviewPath by rememberSaveable(customer.id) {
+        mutableStateOf(initialPhotoDraft?.previewFilePath ?: "")
+    }
+    var showCameraPermissionDialog by rememberSaveable(customer.id) { mutableStateOf(false) }
+    var cameraPermissionPermanentlyDenied by rememberSaveable(customer.id) { mutableStateOf(false) }
+    var isProcessingPhoto by remember { mutableStateOf(false) }
+    var isSavingPhoto by remember { mutableStateOf(false) }
+
+    // Per-bill Receive Payment confirmation dialog states (rememberSaveable + DraftStore)
+    var activeBillPayId by rememberSaveable(customer.id) {
+        mutableStateOf(initialBillPayDraft?.billId ?: "")
+    }
+    var billPayAmountText by rememberSaveable(customer.id) {
+        mutableStateOf(initialBillPayDraft?.amountText ?: "")
+    }
+    var billPayPendingPaymentId by rememberSaveable(customer.id) {
+        mutableStateOf(initialBillPayDraft?.pendingPaymentId ?: "")
+    }
+    var isSubmittingBillPay by rememberSaveable(customer.id) { mutableStateOf(false) }
+    var isUndoingPayment by remember { mutableStateOf(false) }
+
+    val rollForwardTargets = remember(bills) { RollForward.computeForCustomer(bills) }
+
+    LaunchedEffect(customer.id, pendingCapturePath, pendingPreviewPath, showRemovePhotoConfirm) {
+        if (pendingCapturePath.isBlank() && pendingPreviewPath.isBlank() && !showRemovePhotoConfirm) {
+            draftStore?.clearPendingCustomerPhoto()
+        } else {
+            draftStore?.savePendingCustomerPhotoNow(
+                PendingCustomerPhotoDraft(
+                    customerId = customer.id,
+                    captureFilePath = pendingCapturePath,
+                    previewFilePath = pendingPreviewPath,
+                    showRemoveConfirm = showRemovePhotoConfirm
+                )
+            )
+        }
+    }
+
+    LaunchedEffect(customer.id, activeBillPayId, billPayAmountText, billPayPendingPaymentId) {
+        if (activeBillPayId.isBlank() || billPayPendingPaymentId.isBlank()) {
+            draftStore?.clearBillPaymentDraft()
+        } else {
+            val targetBill = bills.firstOrNull { it.id == activeBillPayId }
+            draftStore?.scheduleSaveBillPaymentDraft(
+                BillPaymentConfirmDraft(
+                    customerId = customer.id,
+                    billId = activeBillPayId,
+                    billNumber = targetBill?.memoNumber.orEmpty(),
+                    amountText = billPayAmountText,
+                    pendingPaymentId = billPayPendingPaymentId
+                )
+            )
+        }
+    }
+
+    fun showDialogSnackbar(message: String) {
+        coroutineScope.launch {
+            profileSnackbarHostState.currentSnackbarData?.dismiss()
+            profileSnackbarHostState.showSnackbar(
+                message = message,
+                duration = SnackbarDuration.Short
+            )
+        }
+    }
+
+    fun handleSelectedPhotoUri(uri: Uri, tempCaptureToDelete: String?) {
+        coroutineScope.launch {
+            isProcessingPhoto = true
+            val processed = try {
+                CustomerPhotoProcessor.processUri(context, uri)
+            } finally {
+                CustomerPhotoProcessor.deleteFileQuietly(tempCaptureToDelete)
+                if (pendingCapturePath == tempCaptureToDelete) {
+                    pendingCapturePath = ""
+                }
+            }
+            isProcessingPhoto = false
+            processed.onSuccess { jpegBytes ->
+                val prevFile = withContext(Dispatchers.IO) {
+                    CustomerPhotoProcessor.writePreviewTempFile(context, customer.id, jpegBytes)
+                }
+                if (prevFile != null) {
+                    CustomerPhotoProcessor.deleteFileQuietly(pendingPreviewPath)
+                    pendingPreviewPath = prevFile.absolutePath
+                    draftStore?.savePendingCustomerPhotoNow(
+                        PendingCustomerPhotoDraft(
+                            customerId = customer.id,
+                            previewFilePath = prevFile.absolutePath
+                        )
+                    )
+                } else {
+                    showDialogSnackbar("Could not prepare photo preview.")
+                }
+            }.onFailure {
+                draftStore?.clearPendingCustomerPhoto()
+                showDialogSnackbar("Could not read selected image. Try another photo.")
+            }
+        }
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            handleSelectedPhotoUri(uri, null)
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val path = pendingCapturePath
+        if (success && path.isNotBlank() && File(path).exists()) {
+            handleSelectedPhotoUri(Uri.fromFile(File(path)), path)
+        } else {
+            CustomerPhotoProcessor.deleteFileQuietly(path)
+            pendingCapturePath = ""
+            draftStore?.clearPendingCustomerPhoto()
+        }
+    }
+
+    fun launchCameraCapture() {
+        val file = CustomerPhotoProcessor.newCaptureFile(context, customer.id)
+        pendingCapturePath = file.absolutePath
+        draftStore?.savePendingCustomerPhotoNow(
+            PendingCustomerPhotoDraft(
+                customerId = customer.id,
+                captureFilePath = file.absolutePath
+            )
+        )
+        runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            takePictureLauncher.launch(uri)
+        }.onFailure {
+            CustomerPhotoProcessor.deleteFileQuietly(file.absolutePath)
+            pendingCapturePath = ""
+            draftStore?.clearPendingCustomerPhoto()
+            showDialogSnackbar("No camera app available to capture photo.")
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            val activity = context.findHostActivity()
+            val canShowRationale = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+            cameraPermissionPermanentlyDenied = !canShowRationale
+            showCameraPermissionDialog = true
+        }
+    }
+
+    fun requestCameraForCustomerPhoto() {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    // Delete standalone payment confirmation (existing Payments (N) flow)
     pendingDeletePayment?.let { payment ->
         AlertDialog(
             onDismissRequest = { pendingDeletePayment = null },
@@ -3590,28 +3912,530 @@ internal fun CustomerProfileHistoryDialog(
         )
     }
 
+    // Camera Permission Denied / Settings fallback dialog
+    if (showCameraPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = { showCameraPermissionDialog = false },
+            title = { Text("Camera Permission Required", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    if (cameraPermissionPermanentlyDenied) {
+                        "Camera access is turned off in system settings. Open App Settings to enable camera permission, or choose a photo from your gallery."
+                    } else {
+                        "Camera permission is required to take a customer photo. Allow camera access or choose a photo from your gallery."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCameraPermissionDialog = false
+                        val intent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null)
+                        )
+                        runCatching { context.startActivity(intent) }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon)
+                ) {
+                    Text("Open Settings")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            showCameraPermissionDialog = false
+                            galleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    ) {
+                        Text("Choose From Gallery")
+                    }
+                    TextButton(onClick = { showCameraPermissionDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        )
+    }
+
+    // Customer Photo Bottom Sheet
+    if (showPhotoSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showPhotoSheet = false },
+            sheetState = sheetState,
+            containerColor = NurseryColors.CreamBackground
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Customer Photo",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = NurseryColors.DarkInk,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+                Surface(
+                    onClick = {
+                        showPhotoSheet = false
+                        requestCameraForCustomerPhoto()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = NurseryColors.PaperSurface,
+                    border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.CameraAlt, contentDescription = null, tint = NurseryColors.Maroon)
+                        Text(
+                            text = "Take Photo",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NurseryColors.DarkInk
+                        )
+                    }
+                }
+                Surface(
+                    onClick = {
+                        showPhotoSheet = false
+                        galleryLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = NurseryColors.PaperSurface,
+                    border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = NurseryColors.BotanicalGreen)
+                        Text(
+                            text = "Choose From Gallery",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NurseryColors.DarkInk
+                        )
+                    }
+                }
+                if (photoUpdatedAt > 0L) {
+                    Surface(
+                        onClick = {
+                            showPhotoSheet = false
+                            showRemovePhotoConfirm = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = NurseryColors.PaperSurface,
+                        border = BorderStroke(1.dp, NurseryColors.DueRed.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, tint = NurseryColors.DueRed)
+                            Text(
+                                text = "Remove Photo",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = NurseryColors.DueRed
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+
+    // Remove Customer Photo Confirmation Dialog
+    if (showRemovePhotoConfirm) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isSavingPhoto) showRemovePhotoConfirm = false
+            },
+            title = { Text("Remove Customer Photo?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Removes the saved photo for ${customer.name.ifBlank { "this customer" }} and returns to initials."
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSavingPhoto,
+                    onClick = {
+                        coroutineScope.launch {
+                            isSavingPhoto = true
+                            val res = onRemoveCustomerPhoto()
+                            isSavingPhoto = false
+                            showRemovePhotoConfirm = false
+                            draftStore?.clearPendingCustomerPhoto()
+                            res.onSuccess {
+                                showDialogSnackbar("Customer photo removed.")
+                            }.onFailure {
+                                showDialogSnackbar("Could not remove customer photo.")
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.DueRed)
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSavingPhoto,
+                    onClick = { showRemovePhotoConfirm = false }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Circle Photo Preview Dialog before saving
+    if (pendingPreviewPath.isNotBlank()) {
+        val previewData by produceState<Pair<ByteArray, Bitmap>?>(initialValue = null, key1 = pendingPreviewPath) {
+            value = withContext(Dispatchers.IO) {
+                val file = File(pendingPreviewPath)
+                if (!file.exists()) return@withContext null
+                val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@withContext null
+                val bmp = CustomerPhotoProcessor.decodeDisplayBitmap(bytes) ?: return@withContext null
+                bytes to bmp
+            }
+        }
+        if (previewData == null && !File(pendingPreviewPath).exists()) {
+            LaunchedEffect(pendingPreviewPath) {
+                pendingPreviewPath = ""
+                draftStore?.clearPendingCustomerPhoto()
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = {
+                    if (!isSavingPhoto) {
+                        CustomerPhotoProcessor.deleteFileQuietly(pendingPreviewPath)
+                        pendingPreviewPath = ""
+                        draftStore?.clearPendingCustomerPhoto()
+                    }
+                },
+                title = { Text("Customer Photo Preview", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(160.dp)
+                                .clip(CircleShape)
+                                .background(NurseryColors.CreamBackground),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val bmp = previewData?.second
+                            if (bmp != null) {
+                                Surface(
+                                    shape = CircleShape,
+                                    border = BorderStroke(2.dp, NurseryColors.OutlineSoft),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = "Customer Photo Preview",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            } else {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(32.dp),
+                                    color = NurseryColors.Maroon
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            TextButton(
+                                enabled = !isSavingPhoto,
+                                onClick = {
+                                    CustomerPhotoProcessor.deleteFileQuietly(pendingPreviewPath)
+                                    pendingPreviewPath = ""
+                                    draftStore?.clearPendingCustomerPhoto()
+                                    showPhotoSheet = true
+                                }
+                            ) {
+                                Text("Choose Another")
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !isSavingPhoto && previewData != null,
+                        onClick = {
+                            val bytes = previewData?.first ?: return@Button
+                            coroutineScope.launch {
+                                isSavingPhoto = true
+                                val res = onSetCustomerPhoto(bytes)
+                                isSavingPhoto = false
+                                CustomerPhotoProcessor.deleteFileQuietly(pendingPreviewPath)
+                                pendingPreviewPath = ""
+                                draftStore?.clearPendingCustomerPhoto()
+                                res.onSuccess {
+                                    showDialogSnackbar("Customer photo saved.")
+                                }.onFailure {
+                                    showDialogSnackbar("Could not save customer photo.")
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.BotanicalGreen)
+                    ) {
+                        Text("Use Photo")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isSavingPhoto,
+                        onClick = {
+                            CustomerPhotoProcessor.deleteFileQuietly(pendingPreviewPath)
+                            pendingPreviewPath = ""
+                            draftStore?.clearPendingCustomerPhoto()
+                        }
+                    ) { Text("Cancel") }
+                }
+            )
+        }
+    }
+
+    // Per-Bill Receive Payment Confirmation Dialog
+    val activeBillForPay = if (activeBillPayId.isNotBlank()) {
+        bills.firstOrNull { it.id == activeBillPayId && it.id !in rollForwardTargets && it.hasEffectivePendingDue }
+    } else {
+        null
+    }
+    if (activeBillPayId.isNotBlank() && activeBillForPay == null && !isSubmittingBillPay) {
+        LaunchedEffect(activeBillPayId, bills) {
+            activeBillPayId = ""
+            billPayAmountText = ""
+            billPayPendingPaymentId = ""
+            draftStore?.clearBillPaymentDraft()
+        }
+    }
+    activeBillForPay?.let { bill ->
+        val maxBillDue = round2(bill.effectiveDue)
+        val enteredAmount = round2(billPayAmountText.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0)
+        val exceedsDue = enteredAmount > maxBillDue + 0.009
+        val isAmountPositive = enteredAmount > 0.009
+        val isValidAmount = isAmountPositive && !exceedsDue
+        val remainingDue = round2((maxBillDue - enteredAmount).coerceAtLeast(0.0))
+        val customerLabel = customer.name.ifBlank { "this customer" }
+        val amountDisplay = IndianCurrencyFormatter.formatInr(
+            if (isAmountPositive) enteredAmount else maxBillDue,
+            currencySymbol
+        )
+        val confirmationBody = if (isValidAmount && remainingDue > 0.009) {
+            "Records $amountDisplay received from $customerLabel today. ${IndianCurrencyFormatter.formatInr(remainingDue, currencySymbol)} stays due on this bill."
+        } else {
+            "Records $amountDisplay received from $customerLabel today and settles this bill."
+        }
+
+        AlertDialog(
+            onDismissRequest = {
+                if (!isSubmittingBillPay) {
+                    activeBillPayId = ""
+                    billPayAmountText = ""
+                    billPayPendingPaymentId = ""
+                    draftStore?.clearBillPaymentDraft()
+                }
+            },
+            title = {
+                Text(
+                    text = "Mark Bill #${bill.memoNumber} As Paid?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = confirmationBody,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = NurseryColors.DarkInk
+                    )
+                    OutlinedTextField(
+                        value = billPayAmountText,
+                        onValueChange = { raw -> billPayAmountText = filterTwoDecimalAmountInput(raw) },
+                        label = { Text("Amount Received ($currencySymbol)") },
+                        singleLine = true,
+                        enabled = !isSubmittingBillPay,
+                        isError = billPayAmountText.isNotEmpty() && !isValidAmount,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (exceedsDue) {
+                        Text(
+                            text = "Cannot exceed bill due (${IndianCurrencyFormatter.formatInr(maxBillDue, currencySymbol)}).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NurseryColors.DueRed
+                        )
+                    } else if (billPayAmountText.isNotEmpty() && !isAmountPositive) {
+                        Text(
+                            text = "Enter an amount greater than zero.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NurseryColors.DueRed
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = isValidAmount && !isSubmittingBillPay,
+                    onClick = {
+                        val paymentIdToUse = billPayPendingPaymentId.ifBlank {
+                            "pay_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+                        }
+                        val amountToSave = enteredAmount
+                        val isPartial = remainingDue > 0.009
+                        val billNo = bill.memoNumber
+                        coroutineScope.launch {
+                            isSubmittingBillPay = true
+                            val result = onRecordBillPayment(
+                                bill.id,
+                                amountToSave,
+                                "Cash",
+                                CashMemo.todayFormatted(),
+                                "",
+                                paymentIdToUse
+                            )
+                            isSubmittingBillPay = false
+                            if (result.isSuccess) {
+                                activeBillPayId = ""
+                                billPayAmountText = ""
+                                billPayPendingPaymentId = ""
+                                draftStore?.clearBillPaymentDraft()
+                                val snackMsg = if (isPartial) {
+                                    "${IndianCurrencyFormatter.formatInr(amountToSave, currencySymbol)} received for bill #$billNo"
+                                } else {
+                                    "Bill #$billNo marked as paid"
+                                }
+                                profileSnackbarHostState.currentSnackbarData?.dismiss()
+                                val actionResult = profileSnackbarHostState.showSnackbar(
+                                    message = snackMsg,
+                                    actionLabel = "Undo",
+                                    duration = SnackbarDuration.Long
+                                )
+                                if (actionResult == SnackbarResult.ActionPerformed && !isUndoingPayment) {
+                                    isUndoingPayment = true
+                                    val undoRes = onUndoBillPayment(paymentIdToUse)
+                                    isUndoingPayment = false
+                                    if (undoRes.isSuccess) {
+                                        showDialogSnackbar("Payment undone.")
+                                    } else {
+                                        showDialogSnackbar("Could not undo payment.")
+                                    }
+                                }
+                            } else {
+                                showDialogSnackbar(
+                                    result.exceptionOrNull()?.localizedMessage
+                                        ?: "Could not record payment."
+                                )
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.BotanicalGreen)
+                ) {
+                    Text(if (isSubmittingBillPay) "Saving…" else "Confirm")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSubmittingBillPay,
+                    onClick = {
+                        activeBillPayId = ""
+                        billPayAmountText = ""
+                        billPayPendingPaymentId = ""
+                        draftStore?.clearBillPaymentDraft()
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        CustomerProfileHistoryContent(
-            customer = customer,
-            bills = bills,
-            payments = payments,
-            currencySymbol = currencySymbol,
-            paymentsExpanded = paymentsExpanded,
-            onTogglePayments = { paymentsExpanded = !paymentsExpanded },
-            onRequestDeletePayment = { pendingDeletePayment = it },
-            onDismiss = onDismiss,
-            onEditCustomer = onEditCustomer,
-            onSettleDue = onSettleDue,
-            onRecalculateCustomer = onRecalculateCustomer,
-            onCreateNewBill = onCreateNewBill,
-            onEditBill = onEditBill,
-            onPrintBill = onPrintBill,
-            onShareBillJpeg = onShareBillJpeg,
-            onShareBillPdf = onShareBillPdf
-        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            CustomerProfileHistoryContent(
+                customer = customer,
+                bills = bills,
+                payments = payments,
+                currencySymbol = currencySymbol,
+                photoUpdatedAt = photoUpdatedAt,
+                isProcessingPhoto = isProcessingPhoto,
+                loadCustomerPhotoBytes = loadCustomerPhotoBytes,
+                onPhotoClick = { showPhotoSheet = true },
+                paymentsExpanded = paymentsExpanded,
+                onTogglePayments = { paymentsExpanded = !paymentsExpanded },
+                onRequestDeletePayment = { pendingDeletePayment = it },
+                onReceiveBillPayment = { bill ->
+                    billPayPendingPaymentId = "pay_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+                    billPayAmountText = formatTwoDecimalAmount(bill.effectiveDue)
+                    activeBillPayId = bill.id
+                },
+                onDismiss = onDismiss,
+                onEditCustomer = onEditCustomer,
+                onRecalculateCustomer = onRecalculateCustomer,
+                onCreateNewBill = onCreateNewBill,
+                onEditBill = onEditBill,
+                onPrintBill = onPrintBill,
+                onShareBillJpeg = onShareBillJpeg,
+                onShareBillPdf = onShareBillPdf
+            )
+
+            SnackbarHost(
+                hostState = profileSnackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 18.dp)
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = NurseryColors.DarkInk,
+                    contentColor = NurseryColors.PaperSurface,
+                    actionColor = NurseryColors.BotanicalGreenLight
+                )
+            }
+        }
     }
 }
 
@@ -3621,12 +4445,17 @@ internal fun CustomerProfileHistoryContent(
     bills: List<CashMemo>,
     payments: List<CustomerPayment>,
     currencySymbol: String,
+    photoUpdatedAt: Long = 0L,
+    isProcessingPhoto: Boolean = false,
+    loadCustomerPhotoBytes: (suspend (String) -> ByteArray?)? = null,
+    previewPhotoBitmap: Bitmap? = null,
+    onPhotoClick: () -> Unit = {},
     paymentsExpanded: Boolean,
     onTogglePayments: () -> Unit,
     onRequestDeletePayment: (CustomerPayment) -> Unit,
+    onReceiveBillPayment: (CashMemo) -> Unit = {},
     onDismiss: () -> Unit,
     onEditCustomer: () -> Unit,
-    onSettleDue: () -> Unit,
     onRecalculateCustomer: () -> Unit,
     onCreateNewBill: () -> Unit,
     onEditBill: (CashMemo) -> Unit,
@@ -3652,7 +4481,7 @@ internal fun CustomerProfileHistoryContent(
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .padding(12.dp),
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         shape = RoundedCornerShape(16.dp),
         color = NurseryColors.CreamBackground
     ) {
@@ -3662,24 +4491,40 @@ internal fun CustomerProfileHistoryContent(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Header with Avatar & Close action
+            // Header with Tappable Photo Avatar, Name/Status, Edit Profile & Close
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
-                CustomerAvatar(
-                    name = customer.name,
-                    hasDue = hasDue,
-                    baseSize = 40.dp
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    CustomerAvatar(
+                        name = customer.name,
+                        hasDue = hasDue,
+                        baseSize = 56.dp,
+                        customerId = customer.id,
+                        photoUpdatedAt = photoUpdatedAt,
+                        loadPhotoBytes = loadCustomerPhotoBytes,
+                        previewBitmap = previewPhotoBitmap,
+                        showCameraBadge = true,
+                        onClick = onPhotoClick
+                    )
+                    if (isProcessingPhoto) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.5.dp,
+                            color = NurseryColors.Maroon
+                        )
+                    }
+                }
+
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
                         text = customer.name.ifBlank { "Unnamed Customer" },
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = NurseryColors.DarkInk,
                         maxLines = if (isLargeScale) 3 else 2,
@@ -3690,183 +4535,222 @@ internal fun CustomerProfileHistoryContent(
                             text = contactLine,
                             style = MaterialTheme.typography.bodySmall,
                             color = NurseryColors.MutedInk,
-                            maxLines = if (isLargeScale) 2 else 1,
+                            maxLines = if (isLargeScale) 3 else 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (displayNote != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.StickyNote2,
-                                contentDescription = null,
-                                tint = NurseryColors.MutedInk,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = displayNote,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = NurseryColors.MutedInk,
-                                maxLines = if (isLargeScale) 2 else 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(actionTouchSize)
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close")
-                }
-            }
-
-            // Balance summary card
-            Card(
-                colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
-                border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = if (hasDue) "Outstanding Due" else "Account Status",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = NurseryColors.MutedInk
-                        )
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            CustomerStatusPill(hasDue = hasDue, modifier = Modifier.padding(top = 2.dp))
-                            Text(
-                                text = IndianCurrencyFormatter.formatInr(customer.outstandingBalance, currencySymbol),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (hasDue) NurseryColors.DueRed else NurseryColors.BotanicalGreen
-                            )
-                        }
-                    }
-
-                    // Billed & Paid Stat Blocks
-                    if (isLargeScale) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            CustomerStatTile(
-                                label = "Billed",
-                                value = IndianCurrencyFormatter.formatInr(customer.totalPurchased, currencySymbol),
-                                valueColor = NurseryColors.DarkInk,
-                                backgroundColor = NurseryColors.CreamBackground,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            CustomerStatTile(
-                                label = "Paid",
-                                value = IndianCurrencyFormatter.formatInr(customer.totalPaid, currencySymbol),
-                                valueColor = NurseryColors.BotanicalGreen,
-                                backgroundColor = NurseryColors.BotanicalGreenLight.copy(alpha = 0.45f),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CustomerStatTile(
-                                label = "Billed",
-                                value = IndianCurrencyFormatter.formatInr(customer.totalPurchased, currencySymbol),
-                                valueColor = NurseryColors.DarkInk,
-                                backgroundColor = NurseryColors.CreamBackground,
-                                modifier = Modifier.weight(1f)
-                            )
-                            CustomerStatTile(
-                                label = "Paid",
-                                value = IndianCurrencyFormatter.formatInr(customer.totalPaid, currencySymbol),
-                                valueColor = NurseryColors.BotanicalGreen,
-                                backgroundColor = NurseryColors.BotanicalGreenLight.copy(alpha = 0.45f),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = NurseryColors.OutlineSoft)
-
                     FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (hasDue) {
-                            Button(
-                                onClick = onSettleDue,
-                                colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.BotanicalGreen),
-                                shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.heightIn(min = 38.dp)
+                        CustomerStatusPill(hasDue = hasDue)
+                        if (displayNote != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Receive Payment", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.StickyNote2,
+                                    contentDescription = null,
+                                    tint = NurseryColors.MutedInk,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = displayNote,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NurseryColors.MutedInk,
+                                    maxLines = if (isLargeScale) 2 else 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
-                        OutlinedButton(
-                            onClick = onEditCustomer,
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.heightIn(min = 38.dp)
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Edit Profile", style = MaterialTheme.typography.labelMedium)
-                        }
-                        TextButton(
-                            onClick = onRecalculateCustomer,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            modifier = Modifier.heightIn(min = 38.dp)
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Recalculate From Bills", style = MaterialTheme.typography.labelMedium)
-                        }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FilledTonalIconButton(
+                        onClick = onEditCustomer,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = NurseryColors.MaroonLight,
+                            contentColor = NurseryColors.Maroon
+                        ),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit Profile",
+                            modifier = Modifier.size(actionIconSize)
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close"
+                        )
                     }
                 }
             }
 
-            // Primary CTA
-            Button(
-                onClick = onCreateNewBill,
-                colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 44.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Create New Bill For This Customer",
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-            }
-
+            // Single scrollable unit for Summary, CTA, Payments & Billing History
             OverscrollLazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                item(key = "summary_card") {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
+                        border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val recalculateButton: @Composable () -> Unit = {
+                                OutlinedButton(
+                                    onClick = onRecalculateCustomer,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
+                                    modifier = Modifier.heightIn(min = 40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        tint = NurseryColors.Maroon,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Recalculate From Bills",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = NurseryColors.Maroon,
+                                        maxLines = 2,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+
+                            val dueAmountHeader: @Composable (Modifier) -> Unit = { m ->
+                                Column(
+                                    modifier = m,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Outstanding Due",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NurseryColors.MutedInk
+                                        )
+                                        CustomerStatusPill(hasDue = hasDue)
+                                    }
+                                    Text(
+                                        text = IndianCurrencyFormatter.formatInr(customer.outstandingBalance, currencySymbol),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (hasDue) NurseryColors.DueRed else NurseryColors.BotanicalGreen
+                                    )
+                                }
+                            }
+
+                            if (isLargeScale) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    dueAmountHeader(Modifier.fillMaxWidth())
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        recalculateButton()
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    dueAmountHeader(Modifier.weight(1f))
+                                    recalculateButton()
+                                }
+                            }
+
+                            // Billed & Paid Stat Blocks
+                            if (isLargeScale) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    CustomerStatTile(
+                                        label = "Billed",
+                                        value = IndianCurrencyFormatter.formatInr(customer.totalPurchased, currencySymbol),
+                                        valueColor = NurseryColors.DarkInk,
+                                        backgroundColor = NurseryColors.CreamBackground,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    CustomerStatTile(
+                                        label = "Paid",
+                                        value = IndianCurrencyFormatter.formatInr(customer.totalPaid, currencySymbol),
+                                        valueColor = NurseryColors.BotanicalGreen,
+                                        backgroundColor = NurseryColors.BotanicalGreenLight.copy(alpha = 0.45f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CustomerStatTile(
+                                        label = "Billed",
+                                        value = IndianCurrencyFormatter.formatInr(customer.totalPurchased, currencySymbol),
+                                        valueColor = NurseryColors.DarkInk,
+                                        backgroundColor = NurseryColors.CreamBackground,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CustomerStatTile(
+                                        label = "Paid",
+                                        value = IndianCurrencyFormatter.formatInr(customer.totalPaid, currencySymbol),
+                                        valueColor = NurseryColors.BotanicalGreen,
+                                        backgroundColor = NurseryColors.BotanicalGreenLight.copy(alpha = 0.45f),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "create_bill_cta") {
+                    Button(
+                        onClick = onCreateNewBill,
+                        colors = ButtonDefaults.buttonColors(containerColor = NurseryColors.Maroon),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Create New Bill For This Customer",
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
                 item(key = "payments_header") {
                     Surface(
                         onClick = onTogglePayments,
@@ -3971,7 +4855,7 @@ internal fun CustomerProfileHistoryContent(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = NurseryColors.MutedInk,
-                        modifier = Modifier.padding(top = 4.dp)
+                        modifier = Modifier.padding(top = 2.dp)
                     )
                 }
 
@@ -4029,55 +4913,109 @@ internal fun CustomerProfileHistoryContent(
                                     }
                                 )
 
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "Total: ${IndianCurrencyFormatter.formatInr(bill.totalPayable, currencySymbol)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        color = NurseryColors.DarkInk
-                                    )
-                                    Text(
-                                        text = "Paid: ${IndianCurrencyFormatter.formatInr(bill.effectivePaid, currencySymbol)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = NurseryColors.BotanicalGreen
-                                    )
-                                    if (carriedTarget != null) {
-                                        Text(
-                                            text = "Carried: ${IndianCurrencyFormatter.formatInr(bill.effectiveDue, currencySymbol)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = NurseryColors.MutedInk
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "Due: ${IndianCurrencyFormatter.formatInr(bill.effectiveDue, currencySymbol)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = if (billDue) FontWeight.ExtraBold else FontWeight.Normal,
-                                            color = if (billDue) NurseryColors.DueRed else NurseryColors.MutedInk
-                                        )
+                                val figuresBlock: @Composable (Modifier) -> Unit = { m ->
+                                    Column(
+                                        modifier = m,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Total: ${IndianCurrencyFormatter.formatInr(bill.totalPayable, currencySymbol)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                color = NurseryColors.DarkInk
+                                            )
+                                            Text(
+                                                text = "Paid: ${IndianCurrencyFormatter.formatInr(bill.effectivePaid, currencySymbol)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = NurseryColors.BotanicalGreen
+                                            )
+                                            if (carriedTarget != null) {
+                                                Text(
+                                                    text = "Carried: ${IndianCurrencyFormatter.formatInr(bill.effectiveDue, currencySymbol)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    color = NurseryColors.MutedInk
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = "Due: ${IndianCurrencyFormatter.formatInr(bill.effectiveDue, currencySymbol)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = if (billDue) FontWeight.ExtraBold else FontWeight.Normal,
+                                                    color = if (billDue) NurseryColors.DueRed else NurseryColors.MutedInk
+                                                )
+                                            }
+                                        }
+                                        if (carriedTarget != null) {
+                                            Text(
+                                                text = "Carried forward into #${carriedTarget.carriedByMemoNumber}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = NurseryColors.MutedInk
+                                            )
+                                        }
                                     }
                                 }
 
-                                if (carriedTarget != null) {
-                                    Text(
-                                        text = "Carried forward into #${carriedTarget.carriedByMemoNumber}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = NurseryColors.MutedInk
-                                    )
+                                val receiveBillPaymentButton: @Composable () -> Unit = {
+                                    Box(
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            .clip(CircleShape)
+                                            .clickable(
+                                                role = Role.Button,
+                                                onClickLabel = "Receive Payment",
+                                                onClick = { onReceiveBillPayment(bill) }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = NurseryColors.BotanicalGreenLight,
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Payments,
+                                                    contentDescription = "Receive Payment",
+                                                    tint = NurseryColors.BotanicalGreen,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                if (isLargeScale) {
+                                    figuresBlock(Modifier.fillMaxWidth())
+                                    if (billDue) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End
+                                        ) {
+                                            receiveBillPaymentButton()
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        figuresBlock(Modifier.weight(1f))
+                                        if (billDue) {
+                                            receiveBillPaymentButton()
+                                        }
+                                    }
+                                }
+
+                                val billActionRow: @Composable () -> Unit = {
                                     IconButton(
                                         onClick = { onEditBill(bill) },
                                         modifier = Modifier.size(actionTouchSize)
@@ -4121,6 +5059,23 @@ internal fun CustomerProfileHistoryContent(
                                             tint = NurseryColors.DarkInk,
                                             modifier = Modifier.size(actionIconSize)
                                         )
+                                    }
+                                }
+                                if (isLargeScale) {
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        billActionRow()
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        billActionRow()
                                     }
                                 }
                             }
@@ -4369,37 +5324,45 @@ private fun samplePreviewCustomers(): List<CustomerProfile> = listOf(
     )
 )
 
+private fun samplePreviewPhotoBitmap(): Bitmap =
+    Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+        eraseColor(android.graphics.Color.rgb(46, 125, 50))
+    }
+
 private fun samplePreviewBills(): List<CashMemo> = listOf(
     CashMemo(
-        id = "preview_bill_1",
-        memoNumber = "1024",
+        id = "preview_bill_3",
+        memoNumber = "1039",
         date = "18/03/2026",
         customerName = "Sample Customer One",
         customerMobile = "9000000001",
-        grandTotal = 7500.0,
-        paidAmount = 3000.0,
-        balanceDue = 4500.0
+        grandTotal = 2180.0,
+        previousDues = 709.0,
+        paidAmount = 2309.0,
+        balanceDue = 580.0,
+        createdAt = 300L
     ),
     CashMemo(
         id = "preview_bill_2",
-        memoNumber = "1018",
-        date = "04/03/2026",
+        memoNumber = "1038",
+        date = "17/03/2026",
         customerName = "Sample Customer One",
         customerMobile = "9000000001",
-        grandTotal = 6000.0,
-        paidAmount = 4000.0,
-        balanceDue = 2000.0,
-        laterPaid = 2000.0
+        grandTotal = 2059.0,
+        paidAmount = 1350.0,
+        balanceDue = 709.0,
+        createdAt = 200L
     ),
     CashMemo(
-        id = "preview_bill_3",
+        id = "preview_bill_1",
         memoNumber = "1009",
         date = "12/02/2026",
         customerName = "Sample Customer One",
         customerMobile = "9000000001",
         grandTotal = 5000.0,
         paidAmount = 5000.0,
-        balanceDue = 0.0
+        balanceDue = 0.0,
+        createdAt = 100L
     )
 )
 
@@ -4416,7 +5379,7 @@ private fun samplePreviewPayments(): List<CustomerPayment> = listOf(
         allocations = listOf(
             PaymentAllocation(
                 paymentId = "preview_pay_1",
-                memoId = "preview_bill_2",
+                memoId = "preview_bill_1",
                 amount = 2000.0
             )
         )
@@ -4433,9 +5396,10 @@ private fun samplePreviewPayments(): List<CustomerPayment> = listOf(
     )
 )
 
-@Preview(name = "Customer Cards 360dp 1.0x", showBackground = true, widthDp = 360)
+@Preview(name = "Customer Cards 360dp 1.0x (Photo+Fallback)", showBackground = true, widthDp = 360)
 @Composable
 private fun PreviewCustomerCards360_10() {
+    val previewBmp = remember { samplePreviewPhotoBitmap() }
     CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
         Column(
             modifier = Modifier
@@ -4443,13 +5407,13 @@ private fun PreviewCustomerCards360_10() {
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            samplePreviewCustomers().forEach { customer ->
+            samplePreviewCustomers().forEachIndexed { idx, customer ->
                 CustomerCard(
                     customer = customer,
                     currencySymbol = "₹",
                     onOpenProfile = {},
-                    onSettle = {},
-                    onDelete = {}
+                    onDelete = {},
+                    previewPhotoBitmap = if (idx == 0) previewBmp else null
                 )
             }
         }
@@ -4471,7 +5435,6 @@ private fun PreviewCustomerCards320_15() {
                     customer = customer,
                     currencySymbol = "₹",
                     onOpenProfile = {},
-                    onSettle = {},
                     onDelete = {}
                 )
             }
@@ -4494,7 +5457,6 @@ private fun PreviewCustomerCards320_20() {
                     customer = customer,
                     currencySymbol = "₹",
                     onOpenProfile = {},
-                    onSettle = {},
                     onDelete = {}
                 )
             }
@@ -4502,21 +5464,22 @@ private fun PreviewCustomerCards320_20() {
     }
 }
 
-@Preview(name = "Customer Profile Dialog 360dp 1.0x", showBackground = true, widthDp = 360, heightDp = 640)
+@Preview(name = "Customer Profile Dialog 360dp 1.0x With Photo", showBackground = true, widthDp = 360, heightDp = 640)
 @Composable
 private fun PreviewCustomerProfileHistory360_10() {
+    val previewBmp = remember { samplePreviewPhotoBitmap() }
     CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
         CustomerProfileHistoryContent(
             customer = samplePreviewCustomers().first(),
             bills = samplePreviewBills(),
             payments = samplePreviewPayments(),
             currencySymbol = "₹",
+            previewPhotoBitmap = previewBmp,
             paymentsExpanded = true,
             onTogglePayments = {},
             onRequestDeletePayment = {},
             onDismiss = {},
             onEditCustomer = {},
-            onSettleDue = {},
             onRecalculateCustomer = {},
             onCreateNewBill = {},
             onEditBill = {},
@@ -4527,21 +5490,20 @@ private fun PreviewCustomerProfileHistory360_10() {
     }
 }
 
-@Preview(name = "Customer Profile Dialog 320dp 1.0x", showBackground = true, widthDp = 320, heightDp = 640)
+@Preview(name = "Customer Profile Dialog 320dp 1.0x No Photo/Payments", showBackground = true, widthDp = 320, heightDp = 640)
 @Composable
 private fun PreviewCustomerProfileHistory320_10() {
     CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
         CustomerProfileHistoryContent(
-            customer = samplePreviewCustomers().first(),
+            customer = samplePreviewCustomers()[1],
             bills = samplePreviewBills(),
-            payments = samplePreviewPayments(),
+            payments = emptyList(),
             currencySymbol = "₹",
-            paymentsExpanded = true,
+            paymentsExpanded = false,
             onTogglePayments = {},
             onRequestDeletePayment = {},
             onDismiss = {},
             onEditCustomer = {},
-            onSettleDue = {},
             onRecalculateCustomer = {},
             onCreateNewBill = {},
             onEditBill = {},
@@ -4566,7 +5528,6 @@ private fun PreviewCustomerProfileHistory360_15() {
             onRequestDeletePayment = {},
             onDismiss = {},
             onEditCustomer = {},
-            onSettleDue = {},
             onRecalculateCustomer = {},
             onCreateNewBill = {},
             onEditBill = {},
@@ -4577,10 +5538,10 @@ private fun PreviewCustomerProfileHistory360_15() {
     }
 }
 
-@Preview(name = "Customer Profile Dialog 320dp 1.5x", showBackground = true, widthDp = 320, heightDp = 640)
+@Preview(name = "Customer Profile Dialog 320dp 2.0x", showBackground = true, widthDp = 320, heightDp = 640)
 @Composable
-private fun PreviewCustomerProfileHistory320_15() {
-    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.5f)) {
+private fun PreviewCustomerProfileHistory320_20() {
+    CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 2.0f)) {
         CustomerProfileHistoryContent(
             customer = samplePreviewCustomers().first(),
             bills = samplePreviewBills(),
@@ -4591,7 +5552,6 @@ private fun PreviewCustomerProfileHistory320_15() {
             onRequestDeletePayment = {},
             onDismiss = {},
             onEditCustomer = {},
-            onSettleDue = {},
             onRecalculateCustomer = {},
             onCreateNewBill = {},
             onEditBill = {},

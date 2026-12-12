@@ -22,7 +22,7 @@ Central Sync lets 3–4 shop phones share one dataset while keeping Room + DataS
 ## Firestore Data Model
 
 - `bills/{billId}` — cash memos (`memoType = "CASH"`) and bookings/orders (`memoType = "ORDER"`)
-- `customers/{customerId}` — customer profiles (ledger totals stripped on upload and recomputed locally on every device via `CustomerLedgerCalculator`)
+- `customers/{customerId}` — customer profiles (ledger totals stripped on upload and recomputed locally on every device via `CustomerLedgerCalculator`; optional `photoBase64` compact 256×256 JPEG ≤ 40 KB when a profile photo is set, omitted when absent/removed and ignored by older app versions)
 - `plantRates/{rateId}` — plant rate catalog
 - `payments/{paymentId}` — customer payment records with allocations
 - `notes/{noteId}` — general notes
@@ -43,7 +43,7 @@ Every entity document carries `{ updatedAt, deleted, deletedAt, deviceId, server
 
 ## Spark Free-Tier Quota Safeguards
 
-1. **No Firestore disk cache**: avoids stale double caching alongside Room v5.
+1. **No Firestore disk cache**: avoids stale double caching alongside Room v6 (customer blobs live in an isolated `customer_photos` table so customer list queries stay lightweight).
 2. **Cursor-based pulls & listeners**: queries filter `.whereGreaterThan("serverUpdatedAt", savedCursor)` so unchanged reconnects read minimal/zero documents.
 3. **Server-confirmed cursors only**: listeners enable `MetadataChanges.INCLUDE` and advance cursors strictly on docs where `!hasPendingWrites() && serverCursor != null`.
 4. **Foreground-only listeners**: `CashmemoApplication` registers `ActivityLifecycleCallbacks` and detaches all Firestore listeners cleanly in `onAppBackground()`.

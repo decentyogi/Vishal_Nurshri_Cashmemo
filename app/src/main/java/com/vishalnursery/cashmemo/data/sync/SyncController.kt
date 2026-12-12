@@ -43,6 +43,7 @@ import com.vishalnursery.cashmemo.domain.sync.SyncNumberingCoordinator
 import com.vishalnursery.cashmemo.domain.sync.SyncOp
 import com.vishalnursery.cashmemo.domain.sync.SyncStatus
 import com.vishalnursery.cashmemo.domain.sync.toShopSettings
+import com.vishalnursery.cashmemo.domain.util.CustomerPhotoCodec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1174,19 +1175,26 @@ class SyncController(
                     syncDao.deleteOutboxById(item.id)
                     return true
                 }
-                val sanitized = LwwResolver.sanitizeCustomerForRemote(localEntity.toDomain().toDto())
-                numberingCoordinator.pushUpsertWithLww(entityType, localEntity.id, effectiveUpdatedAt, deviceId) { tx ->
+                val photoEntity = database.customerPhotoDao().getPhoto(localEntity.id)
+                val photoBase64 = photoEntity?.imageBytes
+                    ?.takeIf { CustomerPhotoCodec.hasValidImageBytesHeader(it) }
+                    ?.let { CustomerPhotoCodec.encodeBase64(it) }
+                val sanitized = LwwResolver.sanitizeCustomerForRemote(
+                    localEntity.toDomain().toDto().copy(photoBase64 = photoBase64)
+                )
+                val pushTs = maxOf(effectiveUpdatedAt, photoEntity?.updatedAt ?: 0L)
+                numberingCoordinator.pushUpsertWithLww(entityType, localEntity.id, pushTs, deviceId) { tx ->
                     tx.setCustomer(
                         localEntity.id,
                         RemoteEnvelope(
                             id = localEntity.id,
                             data = sanitized,
-                            updatedAt = effectiveUpdatedAt,
+                            updatedAt = pushTs,
                             deviceId = deviceId
                         )
                     )
                 }
-                markOutboxItemDone(item.id, entityType, localEntity.id, effectiveUpdatedAt, meta?.serverUpdatedAt ?: 0L)
+                markOutboxItemDone(item.id, entityType, localEntity.id, pushTs, meta?.serverUpdatedAt ?: 0L)
             }
             SyncEntityType.PLANT_RATE -> {
                 val localEntity = rateDao.getAllRatesOnce().firstOrNull { it.id == item.entityId }

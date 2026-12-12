@@ -77,7 +77,8 @@ object LwwResolver {
             totalPaid = existingLocal?.totalPaid ?: 0.0,
             lastPromiseNote = existingLocal?.lastPromiseNote ?: "Fully Paid",
             lastTransactionAt = existingLocal?.lastTransactionAt ?: 0L,
-            createdAt = if (remote.createdAt > 0L) remote.createdAt else (existingLocal?.createdAt ?: 0L)
+            createdAt = if (remote.createdAt > 0L) remote.createdAt else (existingLocal?.createdAt ?: 0L),
+            photoBase64 = remote.photoBase64
         )
     }
 

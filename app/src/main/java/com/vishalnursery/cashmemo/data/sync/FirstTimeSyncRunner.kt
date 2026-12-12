@@ -28,6 +28,7 @@ import com.vishalnursery.cashmemo.domain.sync.RemoteStore
 import com.vishalnursery.cashmemo.domain.sync.SyncEntityType
 import com.vishalnursery.cashmemo.domain.sync.SyncOp
 import com.vishalnursery.cashmemo.domain.sync.toShopSettings
+import com.vishalnursery.cashmemo.domain.util.CustomerPhotoCodec
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
@@ -46,6 +47,7 @@ class FirstTimeSyncRunner(
 ) {
     private val memoDao = database.memoDao()
     private val customerDao = database.customerDao()
+    private val customerPhotoDao = database.customerPhotoDao()
     private val rateDao = database.plantRateDao()
     private val paymentDao = database.paymentDao()
     private val noteDao = database.noteDao()
@@ -103,6 +105,7 @@ class FirstTimeSyncRunner(
         val settings = settingsDataStore.getSettingsOnce()
         val bills = memoDao.getEverythingOnce().map { it.toDomain() }
         val customers = customerDao.getAllCustomersOnce().map { it.toDomain() }
+        val photosByCustomerId = customerPhotoDao.getAllPhotosOnce().associateBy { it.customerId }
         val rates = rateDao.getAllRatesOnce().map { it.toDomain() }
         val payments = paymentDao.getAllPaymentsOnce().map { it.toDomain() }
         val notes = noteDao.getAllNotesOnce().map { it.toDomain() }
@@ -174,11 +177,15 @@ class FirstTimeSyncRunner(
         }
 
         customers.forEach { c ->
-            val updatedAt = maxOf(c.lastTransactionAt, c.createdAt, now)
+            val photoEntity = photosByCustomerId[c.id]
+            val photoB64 = photoEntity?.imageBytes
+                ?.takeIf { CustomerPhotoCodec.hasValidImageBytesHeader(it) }
+                ?.let { CustomerPhotoCodec.encodeBase64(it) }
+            val updatedAt = maxOf(c.lastTransactionAt, c.createdAt, photoEntity?.updatedAt ?: 0L, now)
             ops += BulkWriteOp.SetCustomer(
                 RemoteEnvelope(
                     id = c.id,
-                    data = LwwResolver.sanitizeCustomerForRemote(c.toDto()),
+                    data = LwwResolver.sanitizeCustomerForRemote(c.toDto().copy(photoBase64 = photoB64)),
                     updatedAt = updatedAt,
                     deviceId = deviceId
                 )
@@ -308,6 +315,7 @@ class FirstTimeSyncRunner(
 
         val localBills = memoDao.getEverythingOnce().map { it.toDomain() }
         val localCustomers = customerDao.getAllCustomersOnce().map { it.toDomain() }
+        val localPhotosByCustomerId = customerPhotoDao.getAllPhotosOnce().associateBy { it.customerId }
         val localRates = rateDao.getAllRatesOnce().map { it.toDomain() }
         val localPayments = paymentDao.getAllPaymentsOnce().map { it.toDomain() }
         val localNotes = noteDao.getAllNotesOnce().map { it.toDomain() }
@@ -355,7 +363,8 @@ class FirstTimeSyncRunner(
                 val match = LegacyRecordMatcher.findMatchingCustomer(data, localCustomers)
                 if (match != null) {
                     matchedLocalCustomerIds += match.id
-                    val localTs = maxOf(match.lastTransactionAt, match.createdAt)
+                    val localPhotoTs = localPhotosByCustomerId[match.id]?.updatedAt ?: 0L
+                    val localTs = maxOf(match.lastTransactionAt, match.createdAt, localPhotoTs)
                     val localWins = !LwwResolver.shouldRemoteWin(
                         localUpdatedAt = localTs,
                         localDeviceId = deviceId,
@@ -363,6 +372,7 @@ class FirstTimeSyncRunner(
                         remoteDeviceId = env.deviceId
                     )
                     if (match.id != env.id) {
+                        customerPhotoDao.migrateCustomerId(oldCustomerId = match.id, newCustomerId = env.id)
                         if (localWins) {
                             customerDao.upsertCustomer(match.copy(id = env.id).toEntity())
                             matchedLocalNewerUpserts += Triple(SyncEntityType.CUSTOMER, env.id, localTs)
@@ -476,7 +486,8 @@ class FirstTimeSyncRunner(
             }
 
             localCustomers.filter { it.id !in matchedLocalCustomerIds }.forEach { c ->
-                val ts = maxOf(c.lastTransactionAt, c.createdAt, now)
+                val photoTs = localPhotosByCustomerId[c.id]?.updatedAt ?: 0L
+                val ts = maxOf(c.lastTransactionAt, c.createdAt, photoTs, now)
                 syncDao.enqueueOutboxAndBumpMeta(
                     entityType = SyncEntityType.CUSTOMER.wireName,
                     entityId = c.id,

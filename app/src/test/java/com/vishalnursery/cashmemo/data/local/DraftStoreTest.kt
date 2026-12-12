@@ -120,6 +120,15 @@ class DraftStoreTest {
         store.scheduleSaveCustomerForm(CustomerFormDraft(name = "Sample Nursery", mobile = "9111111111", address = "District Road"))
         store.scheduleSavePlantRateForm(PlantRateFormDraft(name = "Ashoka", category = "Timber", wholesalePrice = "60", retailPrice = "90"))
         store.scheduleSaveSettleDue(SettleDueDraft(customerId = "cust_7", amountText = "250", method = "Online", selectedBillIds = listOf("b1", "b2")))
+        store.scheduleSaveBillPaymentDraft(
+            BillPaymentConfirmDraft(
+                customerId = "cust_7",
+                billId = "b2",
+                billNumber = "1039",
+                amountText = "580",
+                pendingPaymentId = "pay_draft_1"
+            )
+        )
         store.scheduleSaveNoteForm(NoteFormDraft(title = "Stock Check", body = "Check grafts", isPinned = true))
         store.scheduleSaveTodoForm(TodoFormDraft(title = "Dispatch Order", dueDate = "20/12/2026", priorityName = TodoPriority.HIGH.name))
         store.scheduleSaveScannerDialog(
@@ -144,7 +153,9 @@ class DraftStoreTest {
         assertEquals(1, store.readNavigation()?.notesTab)
         assertEquals("Sample Nursery", store.readCustomerForm()?.name)
         assertEquals("Ashoka", store.readPlantRateForm()?.name)
-        assertEquals(listOf("b1", "b2"), store.readSettleDue()?.selectedBillIds)
+        assertNull(store.readSettleDue())
+        assertEquals("580", store.readBillPaymentDraft()?.amountText)
+        assertEquals("pay_draft_1", store.readBillPaymentDraft()?.pendingPaymentId)
         assertEquals("Stock Check", store.readNoteForm()?.title)
         assertEquals(TodoPriority.HIGH.name, store.readTodoForm()?.priorityName)
         assertEquals("Guava", store.readScannerDialog()?.pendingAiReview?.items?.firstOrNull()?.translatedName)

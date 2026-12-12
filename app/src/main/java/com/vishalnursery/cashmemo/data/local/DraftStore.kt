@@ -198,6 +198,25 @@ data class SettleDueDraft(
 )
 
 @Keep
+data class PendingCustomerPhotoDraft(
+    val customerId: String = "",
+    val captureFilePath: String = "",
+    val previewFilePath: String = "",
+    val showRemoveConfirm: Boolean = false,
+    val savedAtMs: Long = 0L
+)
+
+@Keep
+data class BillPaymentConfirmDraft(
+    val customerId: String = "",
+    val billId: String = "",
+    val billNumber: String = "",
+    val amountText: String = "",
+    val pendingPaymentId: String = "",
+    val savedAtMs: Long = 0L
+)
+
+@Keep
 data class NoteFormDraft(
     val editingNoteId: String? = null,
     val title: String = "",
@@ -417,10 +436,45 @@ class DraftStore(
     fun scheduleSaveSettleDue(draft: SettleDueDraft) =
         scheduleWrite(KEY_SETTLE_DUE) { writeAtomic(KEY_SETTLE_DUE, draft.copy(savedAtMs = clockMs())) }
 
-    fun readSettleDue(): SettleDueDraft? =
-        readWithExpiry(KEY_SETTLE_DUE, SettleDueDraft::class.java) { it.savedAtMs }
+    fun readSettleDue(): SettleDueDraft? = null
 
     fun clearSettleDue() = clearKey(KEY_SETTLE_DUE)
+
+    // --- Pending Customer Photo Capture / Preview ---
+    fun savePendingCustomerPhotoNow(draft: PendingCustomerPhotoDraft) {
+        if (draft.customerId.isBlank() ||
+            (draft.captureFilePath.isBlank() && draft.previewFilePath.isBlank() && !draft.showRemoveConfirm)
+        ) {
+            clearPendingCustomerPhoto()
+            return
+        }
+        cancelPending(KEY_CUSTOMER_PHOTO)
+        writeAtomic(KEY_CUSTOMER_PHOTO, draft.copy(savedAtMs = clockMs()))
+    }
+
+    fun readPendingCustomerPhoto(): PendingCustomerPhotoDraft? =
+        readWithExpiry(KEY_CUSTOMER_PHOTO, PendingCustomerPhotoDraft::class.java) { it.savedAtMs }
+            ?.takeIf {
+                it.customerId.isNotBlank() &&
+                    (it.captureFilePath.isNotBlank() || it.previewFilePath.isNotBlank() || it.showRemoveConfirm)
+            }
+
+    fun clearPendingCustomerPhoto() = clearKey(KEY_CUSTOMER_PHOTO)
+
+    // --- Per-Bill Payment Confirmation ---
+    fun scheduleSaveBillPaymentDraft(draft: BillPaymentConfirmDraft) {
+        if (draft.customerId.isBlank() || draft.billId.isBlank()) {
+            clearBillPaymentDraft()
+            return
+        }
+        scheduleWrite(KEY_BILL_PAYMENT) { writeAtomic(KEY_BILL_PAYMENT, draft.copy(savedAtMs = clockMs())) }
+    }
+
+    fun readBillPaymentDraft(): BillPaymentConfirmDraft? =
+        readWithExpiry(KEY_BILL_PAYMENT, BillPaymentConfirmDraft::class.java) { it.savedAtMs }
+            ?.takeIf { it.customerId.isNotBlank() && it.billId.isNotBlank() && it.pendingPaymentId.isNotBlank() }
+
+    fun clearBillPaymentDraft() = clearKey(KEY_BILL_PAYMENT)
 
     // --- Note Form ---
     fun scheduleSaveNoteForm(draft: NoteFormDraft) =
@@ -506,7 +560,9 @@ class DraftStore(
         readEditor()
         readCustomerForm()
         readPlantRateForm()
-        readSettleDue()
+        clearSettleDue()
+        readPendingCustomerPhoto()
+        readBillPaymentDraft()
         readNoteForm()
         readTodoForm()
         readScannerDialog()
@@ -613,6 +669,8 @@ class DraftStore(
         private const val KEY_CUSTOMER_FORM = "customer_form"
         private const val KEY_PLANT_RATE_FORM = "plant_rate_form"
         private const val KEY_SETTLE_DUE = "settle_due"
+        private const val KEY_CUSTOMER_PHOTO = "customer_photo_pending"
+        private const val KEY_BILL_PAYMENT = "bill_payment_confirm"
         private const val KEY_NOTE_FORM = "note_form"
         private const val KEY_TODO_FORM = "todo_form"
         private const val KEY_SCANNER = "scanner_dialog"

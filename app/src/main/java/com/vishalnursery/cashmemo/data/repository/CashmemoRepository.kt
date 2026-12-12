@@ -7,6 +7,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonParser
 import com.vishalnursery.cashmemo.data.local.CashmemoDatabase
 import com.vishalnursery.cashmemo.data.local.SettingsDataStore
+import com.vishalnursery.cashmemo.data.local.entity.CustomerPhotoEntity
 import com.vishalnursery.cashmemo.data.remote.DynamicBaseUrlClient
 import com.vishalnursery.cashmemo.data.remote.dto.BackupPayloadDto
 import com.vishalnursery.cashmemo.data.remote.dto.PaymentRequestDto
@@ -22,8 +23,10 @@ import com.vishalnursery.cashmemo.domain.model.round2
 import com.vishalnursery.cashmemo.domain.sync.CentralSyncHooks
 import com.vishalnursery.cashmemo.domain.util.CustomerLedgerCalculator
 import com.vishalnursery.cashmemo.domain.util.CustomerMatcher
+import com.vishalnursery.cashmemo.domain.util.CustomerPhotoCodec
 import com.vishalnursery.cashmemo.domain.util.PaymentAllocator
 import com.vishalnursery.cashmemo.domain.util.PlantNameMatcher
+import com.vishalnursery.cashmemo.domain.util.RollForward
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -58,6 +61,7 @@ class CashmemoRepository(
 ) {
     private val memoDao = database.memoDao()
     private val customerDao = database.customerDao()
+    private val customerPhotoDao = database.customerPhotoDao()
     private val rateDao = database.plantRateDao()
     private val paymentDao = database.paymentDao()
     private val noteDao = database.noteDao()
@@ -84,6 +88,44 @@ class CashmemoRepository(
 
     val customersFlow: Flow<List<CustomerProfile>> =
         customerDao.observeAllCustomers().map { list -> list.map { it.toDomain() } }
+
+    val customerPhotoMetasFlow: Flow<Map<String, Long>> =
+        customerPhotoDao.observeAllPhotoMeta().map { list ->
+            list.associate { it.customerId to it.updatedAt }
+        }
+
+    suspend fun getCustomerPhotoBytes(customerId: String): ByteArray? = withContext(Dispatchers.IO) {
+        customerPhotoDao.getPhoto(customerId)?.imageBytes
+    }
+
+    suspend fun setCustomerPhoto(customerId: String, imageBytes: ByteArray): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            customerDao.getCustomerById(customerId) ?: error("Customer not found")
+            require(CustomerPhotoCodec.hasValidImageBytesHeader(imageBytes)) {
+                "Invalid or oversized customer photo"
+            }
+            val now = System.currentTimeMillis()
+            customerPhotoDao.upsertPhoto(
+                CustomerPhotoEntity(
+                    customerId = customerId,
+                    imageBytes = imageBytes,
+                    updatedAt = now
+                )
+            )
+            syncHooks?.onCustomerSaved(customerId, now)
+            Unit
+        }
+    }
+
+    suspend fun removeCustomerPhoto(customerId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            customerDao.getCustomerById(customerId) ?: error("Customer not found")
+            val now = System.currentTimeMillis()
+            customerPhotoDao.deletePhoto(customerId)
+            syncHooks?.onCustomerSaved(customerId, now)
+            Unit
+        }
+    }
 
     val plantRatesFlow: Flow<List<PlantRate>> =
         rateDao.observeAllRates().map { list -> list.map { it.toDomain() } }
@@ -300,11 +342,17 @@ class CashmemoRepository(
         promiseNote: String = "Carry Forward",
         method: String = "Cash",
         date: String = CashMemo.todayFormatted(),
-        selectedMemoIds: Set<String>? = null
+        selectedMemoIds: Set<String>? = null,
+        paymentId: String? = null
     ): Result<CustomerPayment> = withContext(Dispatchers.IO) {
         runCatching {
             val customer = customerDao.getCustomerById(customerId)?.toDomain()
                 ?: error("Customer not found")
+            val resolvedPaymentId = paymentId?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "pay_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}"
+            paymentDao.getPaymentById(resolvedPaymentId)?.toDomain()?.let { existingPayment ->
+                return@runCatching existingPayment
+            }
             val cleanAmount = round2(max(0.0, amountPaid))
             require(cleanAmount > 0.009) { "Payment amount must be greater than zero" }
 
@@ -322,9 +370,8 @@ class CashmemoRepository(
             }
             val allocResult = PaymentAllocator.allocate(targetBills, cleanAmount)
             val now = System.currentTimeMillis()
-            val paymentId = "pay_${now}_${java.util.UUID.randomUUID().toString().take(6)}"
             val payment = CustomerPayment(
-                id = paymentId,
+                id = resolvedPaymentId,
                 customerId = customer.id,
                 customerName = customer.name,
                 customerMobile = customer.phoneNumber,
@@ -336,7 +383,7 @@ class CashmemoRepository(
                 allocations = allocResult.allocations.mapIndexed { idx, share ->
                     PaymentAllocation(
                         id = "alloc_${now}_${idx}_${java.util.UUID.randomUUID().toString().take(6)}",
-                        paymentId = paymentId,
+                        paymentId = resolvedPaymentId,
                         memoId = share.memoId,
                         amount = share.amount
                     )
@@ -382,6 +429,7 @@ class CashmemoRepository(
 
     suspend fun deleteCustomer(id: String) = withContext(Dispatchers.IO) {
         customerDao.deleteCustomerById(id)
+        customerPhotoDao.deletePhoto(id)
         syncHooks?.onCustomerDeleted(id, System.currentTimeMillis())
         val settings = settingsDataStore.getSettingsOnce()
         if (settings.autoSyncEnabled && settings.serverBaseUrl.isNotBlank()) {
@@ -511,8 +559,14 @@ class CashmemoRepository(
 
     suspend fun exportBackupJson(): String = withContext(Dispatchers.IO) {
         val settings = settingsDataStore.getSettingsOnce()
+        val photosByCustomerId = customerPhotoDao.getAllPhotosOnce().associateBy { it.customerId }
         val memos = memoDao.getEverythingOnce().map { it.toDomain().toDto() }
-        val customers = customerDao.getAllCustomersOnce().map { it.toDomain().toDto() }
+        val customers = customerDao.getAllCustomersOnce().map { c ->
+            val photoB64 = photosByCustomerId[c.id]?.imageBytes
+                ?.takeIf { CustomerPhotoCodec.hasValidImageBytesHeader(it) }
+                ?.let { CustomerPhotoCodec.encodeBase64(it) }
+            c.toDomain().toDto().copy(photoBase64 = photoB64)
+        }
         val rates = rateDao.getAllRatesOnce().map { it.toDomain().toDto() }
         val payments = paymentDao.getAllPaymentsOnce().map { it.toDomain().toDto() }
         val notes = noteDao.getAllNotesOnce().map { it.toDomain().toDto() }
@@ -539,7 +593,19 @@ class CashmemoRepository(
         runCatching {
             val payload = parseValidatedBackupJson(gson, json)
             val importedMemos = payload.bills.orSafeNonNull().map { it.toDomain(synced = false) }
-            val importedCustomers = payload.customers.orSafeNonNull().map { it.toDomain().toEntity() }
+            val rawCustomerDtos = payload.customers.orSafeNonNull()
+            val importedCustomers = rawCustomerDtos.map { it.toDomain().toEntity() }
+            val importTimeMs = System.currentTimeMillis()
+            val importedPhotos = rawCustomerDtos.mapIndexedNotNull { index, dto ->
+                val targetId = importedCustomers[index].id
+                CustomerPhotoCodec.decodeValidSyncedPhotoBytes(dto.photoBase64)?.let { bytes ->
+                    CustomerPhotoEntity(
+                        customerId = targetId,
+                        imageBytes = bytes,
+                        updatedAt = importTimeMs
+                    )
+                }
+            }
             val importedRates = payload.rates.orSafeNonNull().map { it.toDomain().toEntity() }
             val importedPayments = payload.payments.orSafeNonNull().map { it.toDomain() }
             val importedNotes = payload.notes.orSafeNonNull().map { it.toDomain().toEntity() }
@@ -551,6 +617,9 @@ class CashmemoRepository(
                 }
                 if (importedCustomers.isNotEmpty()) {
                     customerDao.upsertAll(importedCustomers)
+                }
+                if (importedPhotos.isNotEmpty()) {
+                    customerPhotoDao.upsertAll(importedPhotos)
                 }
                 if (importedRates.isNotEmpty()) {
                     rateDao.upsertAll(importedRates)
@@ -564,6 +633,7 @@ class CashmemoRepository(
                 if (importedTodos.isNotEmpty()) {
                     todoDao.upsertAll(importedTodos)
                 }
+                reconcileAllInconsistentCustomersLocked()
             }
 
             val currentSettings = settingsDataStore.getSettingsOnce()
@@ -617,11 +687,19 @@ class CashmemoRepository(
         val memos = memoDao.getAllMemosOnce().map {
             it.toDomain(laterPaid = laterPaidByMemo[it.memo.id] ?: 0.0)
         }
+        val customers = customerDao.getAllCustomersOnce().map { it.toDomain() }
+        val rollForwardTargets = RollForward.computeAcrossMemos(memos, customers)
         val sb = StringBuilder()
         sb.append('\uFEFF') // UTF-8 BOM so Excel opens Hindi characters properly
         sb.appendLine("MemoNumber,Date,CustomerName,Mobile,Address,Subtotal,Discount,Tax,PreviousDues,GrandTotal,PaidAmount,BalanceDue,PaymentMethod,Status")
         for (m in memos) {
-            val effectiveStatus = if (m.hasEffectivePendingDue) m.paymentStatusNote else "Fully Paid"
+            val carriedTarget = rollForwardTargets[m.id]
+            val effectiveDue = if (carriedTarget != null) 0.0 else m.effectiveDue
+            val effectiveStatus = when {
+                carriedTarget != null -> "Carried To #${carriedTarget.carriedByMemoNumber}"
+                m.hasEffectivePendingDue -> m.paymentStatusNote
+                else -> "Fully Paid"
+            }
             sb.appendLine(
                 listOf(
                     escapeCsvCell(m.memoNumber),
@@ -635,7 +713,7 @@ class CashmemoRepository(
                     m.previousDues.toString(),
                     m.grandTotal.toString(),
                     m.effectivePaid.toString(),
-                    m.effectiveDue.toString(),
+                    effectiveDue.toString(),
                     escapeCsvCell(m.paymentMethod),
                     escapeCsvCell(effectiveStatus)
                 ).joinToString(",")
@@ -750,6 +828,61 @@ class CashmemoRepository(
                 lastTransactionAt = if (summary.lastTransactionAt > 0L) summary.lastTransactionAt else matchedCustomer.lastTransactionAt
             ).toEntity()
         )
+    }
+
+    /**
+     * Repairs any customer ledger rows whose stored summary numbers or status note
+     * are inconsistent with the shared carry-forward & Billed - Paid == Outstanding rules.
+     */
+    suspend fun reconcileInconsistentCustomersOnce() = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            reconcileAllInconsistentCustomersLocked()
+        }
+    }
+
+    private suspend fun reconcileAllInconsistentCustomersLocked() {
+        val customers = customerDao.getAllCustomersOnce().map { it.toDomain() }
+        if (customers.isEmpty()) return
+        val needCheck = customers.any { c ->
+            val expectedPaid = round2(max(0.0, c.totalPurchased - c.outstandingBalance))
+            val paidMismatch = kotlin.math.abs(expectedPaid - round2(c.totalPaid)) > 0.009
+            val noteMismatch = (c.outstandingBalance > 0.009 && c.lastPromiseNote.equals("Fully Paid", ignoreCase = true)) ||
+                (c.outstandingBalance <= 0.009 && !c.lastPromiseNote.equals("Fully Paid", ignoreCase = true))
+            c.totalPaid > c.totalPurchased + 0.009 || paidMismatch || noteMismatch
+        }
+        if (!needCheck) return
+
+        val allMemos = memoDao.getAllMemosOnce().map { it.toDomain() }
+        val allPayments = paymentDao.getAllPaymentsOnce().map { it.toDomain() }
+        if (allMemos.isEmpty() && allPayments.isEmpty()) return
+
+        for (customer in customers) {
+            val custMemos = allMemos.filter { matchesCustomer(it.customerName, it.customerMobile, customer) }
+            val custPayments = allPayments.filter { p ->
+                p.customerId == customer.id || matchesCustomer(p.customerName, p.customerMobile, customer)
+            }
+            if (custMemos.isEmpty() && custPayments.isEmpty()) continue
+            val summary = CustomerLedgerCalculator.calculate(custMemos, custPayments)
+            val changed = kotlin.math.abs(summary.outstanding - round2(customer.outstandingBalance)) > 0.009 ||
+                kotlin.math.abs(summary.totalPurchased - round2(customer.totalPurchased)) > 0.009 ||
+                kotlin.math.abs(summary.totalPaid - round2(customer.totalPaid)) > 0.009 ||
+                summary.lastStatusNote != customer.lastPromiseNote
+            if (changed) {
+                customerDao.upsertCustomer(
+                    customer.copy(
+                        outstandingBalance = summary.outstanding,
+                        totalPurchased = summary.totalPurchased,
+                        totalPaid = summary.totalPaid,
+                        lastPromiseNote = summary.lastStatusNote,
+                        lastTransactionAt = if (summary.lastTransactionAt > 0L) {
+                            summary.lastTransactionAt
+                        } else {
+                            customer.lastTransactionAt
+                        }
+                    ).toEntity()
+                )
+            }
+        }
     }
 }
 

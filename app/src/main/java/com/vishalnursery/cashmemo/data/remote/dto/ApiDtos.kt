@@ -73,7 +73,8 @@ data class CustomerDto(
     @SerializedName("totalPaid") val totalPaid: Double = 0.0,
     @SerializedName("lastPromiseNote") val lastPromiseNote: String = "Carry Forward",
     @SerializedName("lastTransactionAt") val lastTransactionAt: Long = 0L,
-    @SerializedName("createdAt") val createdAt: Long = 0L
+    @SerializedName("createdAt") val createdAt: Long = 0L,
+    @SerializedName("photoBase64") val photoBase64: String? = null
 )
 
 data class PlantRateDto(

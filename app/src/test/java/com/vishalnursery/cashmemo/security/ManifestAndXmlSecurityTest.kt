@@ -51,6 +51,7 @@ class ManifestAndXmlSecurityTest {
 
         assertFalse("Wildcard cache-path path=\".\" must not be exposed", filePathsXml.contains("path=\".\""))
         assertTrue(filePathsXml.contains("path=\"scans/\""))
+        assertTrue(filePathsXml.contains("path=\"customer_photos/\""))
         assertTrue(filePathsXml.contains("path=\"updates/\""))
         assertTrue(filePathsXml.contains("path=\"exports/\""))
         assertTrue(filePathsXml.contains("path=\"backups/\""))

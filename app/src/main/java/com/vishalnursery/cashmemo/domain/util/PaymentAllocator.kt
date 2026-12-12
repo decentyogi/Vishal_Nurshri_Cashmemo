@@ -21,22 +21,10 @@ object PaymentAllocator {
 
     /**
      * An open bill is a cash memo with effectiveDue > 0.009 that has NOT been rolled forward.
-     * A bill is rolled forward if a strictly later bill of the same customer has previousDues > 0.009.
-     * Results are sorted oldest-first.
+     * Results are derived from [RollForward.openBillsForCustomer] and sorted oldest-first.
      */
-    fun findOpenBills(customerMemos: List<CashMemo>): List<CashMemo> {
-        val sorted = customerMemos.sortedWith(compareBy<CashMemo> { it.createdAt }.thenBy { it.memoNumber })
-        val open = mutableListOf<CashMemo>()
-        for (i in sorted.indices) {
-            val current = sorted[i]
-            if (current.effectiveDue <= 0.009) continue
-            val rolledForward = ((i + 1) until sorted.size).any { j -> sorted[j].previousDues > 0.009 }
-            if (!rolledForward) {
-                open.add(current)
-            }
-        }
-        return open
-    }
+    fun findOpenBills(customerMemos: List<CashMemo>): List<CashMemo> =
+        RollForward.openBillsForCustomer(customerMemos)
 
     /**
      * Automatically distributes paymentAmount oldest-first across the selected openBills.

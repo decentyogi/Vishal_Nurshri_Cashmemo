@@ -43,6 +43,49 @@ object CustomerPhotoCodec {
     }
 
     /**
+     * Checks leading magic bytes for decoded/compressed Android images (JPEG, PNG, WebP, GIF, BMP, HEIF/AVIF)
+     * before passing arbitrary content streams to BitmapFactory.
+     */
+    fun hasSupportedInputImageHeader(bytes: ByteArray?): Boolean {
+        if (bytes == null || bytes.size < 3) return false
+        val isJpeg = bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+        if (isJpeg) return true
+        if (bytes.size >= 4 &&
+            bytes[0] == 0x89.toByte() &&
+            bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() &&
+            bytes[3] == 0x47.toByte()
+        ) return true
+        if (bytes.size >= 4 &&
+            bytes[0] == 'G'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == '8'.code.toByte()
+        ) return true
+        if (bytes.size >= 2 &&
+            bytes[0] == 'B'.code.toByte() &&
+            bytes[1] == 'M'.code.toByte()
+        ) return true
+        if (bytes.size >= 12 &&
+            bytes[0] == 'R'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() &&
+            bytes[9] == 'E'.code.toByte() &&
+            bytes[10] == 'B'.code.toByte() &&
+            bytes[11] == 'P'.code.toByte()
+        ) return true
+        if (bytes.size >= 12 &&
+            bytes[4] == 'f'.code.toByte() &&
+            bytes[5] == 't'.code.toByte() &&
+            bytes[6] == 'y'.code.toByte() &&
+            bytes[7] == 'p'.code.toByte()
+        ) return true
+        return false
+    }
+
+    /**
      * Checks leading magic bytes for JPEG/PNG/WebP and enforces the 40 KB cap.
      */
     fun hasValidImageBytesHeader(bytes: ByteArray?): Boolean {

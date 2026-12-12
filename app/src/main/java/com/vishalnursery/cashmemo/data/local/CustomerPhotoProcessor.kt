@@ -25,6 +25,21 @@ object CustomerPhotoProcessor {
     suspend fun processUri(context: Context, uri: Uri): Result<ByteArray> = withContext(Dispatchers.IO) {
         try {
             val resolver = context.applicationContext.contentResolver
+            val header = ByteArray(16)
+            val headerLen = resolver.openInputStream(uri)?.use { stream ->
+                var total = 0
+                while (total < header.size) {
+                    val read = stream.read(header, total, header.size - total)
+                    if (read <= 0) break
+                    total += read
+                }
+                total
+            } ?: return@withContext Result.failure(IllegalArgumentException("Could not open selected image"))
+
+            if (headerLen <= 0 || !CustomerPhotoCodec.hasSupportedInputImageHeader(header.copyOf(headerLen))) {
+                return@withContext Result.failure(IllegalArgumentException("Selected file is not a supported image"))
+            }
+
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             resolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, bounds)

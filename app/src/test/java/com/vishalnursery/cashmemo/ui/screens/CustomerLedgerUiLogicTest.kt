@@ -127,7 +127,8 @@ class CustomerLedgerUiLogicTest {
         assertEquals("0.", filterTwoDecimalAmountInput("."))
         assertEquals("580", filterTwoDecimalAmountInput("580"))
         assertEquals("580.25", filterTwoDecimalAmountInput("580.2589"))
-        assertEquals("580.2", filterTwoDecimalAmountInput("580.2.3"))
+        assertEquals("580.2", filterTwoDecimalAmountInput("580.2."))
+        assertEquals("580.23", filterTwoDecimalAmountInput("580.2.3"))
         assertEquals("125.50", filterTwoDecimalAmountInput("ab125.50xyz"))
 
         assertEquals("580", formatTwoDecimalAmount(580.0))

@@ -4,11 +4,15 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.vishalnursery.cashmemo.data.local.DraftStore
 import com.vishalnursery.cashmemo.data.local.PendingCustomerPhotoDraft
@@ -30,7 +34,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp", application = Application::class)
 class CustomerProfileUiTest {
 
     @get:Rule
@@ -134,8 +138,12 @@ class CustomerProfileUiTest {
 
         composeRule.onNodeWithContentDescription("Edit Profile").assertIsDisplayed()
         composeRule.onNodeWithText("Recalculate From Bills").assertIsDisplayed()
+        // Scroll lazy profile content to inspect carried-forward bill (#1038 -> Carried To #1039)
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Carried To #1039"))
         composeRule.onNodeWithText("Carried To #1039").assertIsDisplayed()
-        // Only the open bill (#1039) gets a Receive Payment button; carried bill #1038 does not
+
+        // Scroll to open bill (#1039) Receive Payment button and verify exactly one exists
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Receive Payment"))
         composeRule.onAllNodesWithContentDescription("Receive Payment").assertCountEquals(1)
 
         // Tap per-bill Receive Payment -> confirmation dialog opens

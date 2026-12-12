@@ -151,6 +151,7 @@ class SyncManager(
             val json = file.readText(Charsets.UTF_8)
             val payload = parseValidatedBackupJson(gson, json)
 
+            val memos = payload.bills.orSafeNonNull().map { it.toDomain(synced = false) }
             val rawCustomers = payload.customers.orSafeNonNull()
             val customers = rawCustomers.map { it.toDomain().toEntity() }
             val now = System.currentTimeMillis()

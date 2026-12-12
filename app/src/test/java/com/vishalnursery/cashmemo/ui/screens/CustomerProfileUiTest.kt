@@ -153,13 +153,17 @@ class CustomerProfileUiTest {
         composeRule.onNodeWithContentDescription("Edit Profile").assertIsDisplayed()
         composeRule.onNodeWithText("Recalculate From Bills").assertIsDisplayed()
 
-        // Scroll straight to Billing History header + bill cards
+        // Scroll to Billing History header + open bill (#1039)
         scrollIndex = 3
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Billing History (3)").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("Receive Payment").assertCountEquals(1)
+
+        // Scroll straight to carried-forward bill (#1038 -> Carried To #1039)
+        scrollIndex = 5
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Carried To #1039").assertIsDisplayed()
         composeRule.onNodeWithText("Carried forward into #1039").assertIsDisplayed()
-        composeRule.onAllNodesWithContentDescription("Receive Payment").assertCountEquals(1)
     }
 
     @Test

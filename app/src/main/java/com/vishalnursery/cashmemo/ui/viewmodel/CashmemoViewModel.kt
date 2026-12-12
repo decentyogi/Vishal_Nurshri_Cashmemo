@@ -53,6 +53,8 @@ import com.vishalnursery.cashmemo.domain.util.CustomerMatcher
 import com.vishalnursery.cashmemo.domain.util.DateUtils
 import com.vishalnursery.cashmemo.domain.util.IndianCurrencyFormatter
 import com.vishalnursery.cashmemo.domain.util.ParsedRateRow
+import com.vishalnursery.cashmemo.domain.util.RollForward
+import com.vishalnursery.cashmemo.domain.util.RollForwardTarget
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -110,6 +112,9 @@ class CashmemoViewModel(
         restoreDraftsOnStartup()
         observeStateStreams()
         observeSyncStreams()
+        viewModelScope.launch {
+            runCatching { repository.reconcileInconsistentCustomersOnce() }
+        }
     }
 
     private fun restoreDraftsOnStartup() {
@@ -183,13 +188,20 @@ class CashmemoViewModel(
             ) { memos, orders, payments, custRates, settingsControls ->
                 val (customers, rates) = custRates
                 val (settings, controls) = settingsControls
-                val filtered = filterMemos(memos, controls.query, controls.selectedDate, controls.filter)
+                val rollForwardTargets = RollForward.computeAcrossMemos(memos, customers)
+                val filtered = filterMemos(
+                    memos = memos,
+                    query = controls.query,
+                    selectedDate = controls.selectedDate,
+                    filter = controls.filter,
+                    rollForwardTargets = rollForwardTargets
+                )
                 val filteredOrders = filterOrders(orders, controls.query, controls.selectedDate, controls.orderFilter)
                 val stats = DashboardStats(
                     totalMemos = memos.size,
                     totalSales = round2(memos.sumOf { it.grandTotal }),
                     totalCollected = round2(memos.sumOf { it.paidAmount } + payments.sumOf { it.amount }),
-                    totalPendingDues = round2(memos.sumOf { it.effectiveDue })
+                    totalPendingDues = round2(memos.sumOf { RollForward.effectiveDueOf(it, rollForwardTargets) })
                 )
                 val activeOrders = orders.filter { it.orderStatus != OrderStatus.CANCELLED }
                 val pendingOrders = orders.filter { it.orderStatus == OrderStatus.PENDING }
@@ -205,6 +217,7 @@ class CashmemoViewModel(
                     payments = payments,
                     filtered = filtered,
                     filteredOrders = filteredOrders,
+                    rollForwardTargets = rollForwardTargets,
                     customers = customers,
                     rates = rates,
                     settings = settings,
@@ -257,6 +270,7 @@ class CashmemoViewModel(
                         payments = data.payments,
                         filteredMemos = data.filtered,
                         filteredOrders = data.filteredOrders,
+                        rollForwardTargets = data.rollForwardTargets,
                         customers = data.customers,
                         plantRates = data.rates,
                         settings = data.settings,
@@ -2729,15 +2743,17 @@ class CashmemoViewModel(
         memos: List<CashMemo>,
         query: String,
         selectedDate: String,
-        filter: MemoFilter
+        filter: MemoFilter,
+        rollForwardTargets: Map<String, RollForwardTarget> = emptyMap()
     ): List<CashMemo> {
         val q = query.trim().lowercase()
         val d = selectedDate.trim()
         return memos.filter { memo ->
+            val pending = RollForward.isBillPendingDue(memo, rollForwardTargets)
             val matchesFilter = when (filter) {
                 MemoFilter.ALL -> true
-                MemoFilter.PENDING_DUE -> memo.hasEffectivePendingDue
-                MemoFilter.PAID -> !memo.hasEffectivePendingDue
+                MemoFilter.PENDING_DUE -> pending
+                MemoFilter.PAID -> !pending
             }
             matchesFilter && matchesNormalizedQueryAndDate(memo, q, d)
         }
@@ -2881,6 +2897,7 @@ class CashmemoViewModel(
         val payments: List<CustomerPayment>,
         val filtered: List<CashMemo>,
         val filteredOrders: List<CashMemo>,
+        val rollForwardTargets: Map<String, RollForwardTarget>,
         val customers: List<CustomerProfile>,
         val rates: List<PlantRate>,
         val settings: BusinessSettings,

@@ -100,6 +100,8 @@ import com.vishalnursery.cashmemo.domain.sync.NumberSeries
 import com.vishalnursery.cashmemo.domain.sync.NumberState
 import com.vishalnursery.cashmemo.domain.util.DateUtils
 import com.vishalnursery.cashmemo.domain.util.IndianCurrencyFormatter
+import com.vishalnursery.cashmemo.domain.util.RollForward
+import com.vishalnursery.cashmemo.domain.util.RollForwardTarget
 import com.vishalnursery.cashmemo.ui.components.CollapsibleHeaderPanel
 import com.vishalnursery.cashmemo.ui.components.CompactTabHeader
 import com.vishalnursery.cashmemo.ui.components.DuplicateNumberBottomSheet
@@ -154,7 +156,8 @@ fun HistoryDashboardScreen(
     onShareMemoPdf: (CashMemo) -> Unit,
     onDeleteMemo: (String) -> Unit,
     modifier: Modifier = Modifier,
-    initialFiltersExpanded: Boolean = false
+    initialFiltersExpanded: Boolean = false,
+    rollForwardTargets: Map<String, RollForwardTarget> = emptyMap()
 ) {
     var pendingDeleteMemo by remember { mutableStateOf<CashMemo?>(null) }
     var activeDuplicateConflict by remember { mutableStateOf<ConflictBillInfo?>(null) }
@@ -583,7 +586,7 @@ fun HistoryDashboardScreen(
                             val isExpanded = expandedDates[dateKey] ?: defaultExpanded
                             val daySales = round2(dayMemos.sumOf { it.grandTotal })
                             val dayCollected = round2(dayMemos.sumOf { it.effectivePaid })
-                            val dayDue = round2(dayMemos.sumOf { it.effectiveDue })
+                            val dayDue = round2(dayMemos.sumOf { RollForward.effectiveDueOf(it, rollForwardTargets) })
 
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = NurseryColors.PaperSurface),
@@ -658,6 +661,7 @@ fun HistoryDashboardScreen(
                                                     MemoHistoryCard(
                                                         memo = memo,
                                                         currencySymbol = settings.currencySymbol,
+                                                        carriedToMemoNumber = rollForwardTargets[memo.id]?.carriedByMemoNumber,
                                                         syncEnabled = centralSync.syncEnabled,
                                                         syncBadge = centralSync.billBadges[memo.id]?.badge,
                                                         onDuplicateBadgeClick = { openDuplicateSheetFor(memo) },
@@ -848,6 +852,7 @@ private fun SelectedDateChipRow(
 private fun MemoHistoryCard(
     memo: CashMemo,
     currencySymbol: String,
+    carriedToMemoNumber: String? = null,
     syncEnabled: Boolean,
     syncBadge: BillSyncBadge?,
     onDuplicateBadgeClick: () -> Unit,
@@ -893,17 +898,30 @@ private fun MemoHistoryCard(
                             maxLines = 1,
                             softWrap = isLargeScale
                         )
+                        val isCarried = carriedToMemoNumber != null
+                        val isActivelyDue = !isCarried && memo.hasEffectivePendingDue
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (memo.hasEffectivePendingDue) NurseryColors.DueRedContainer else NurseryColors.BotanicalGreenLight
+                            border = if (isCarried) BorderStroke(1.dp, NurseryColors.OutlineSoft) else null,
+                            color = when {
+                                isCarried -> NurseryColors.CreamBackground
+                                isActivelyDue -> NurseryColors.DueRedContainer
+                                else -> NurseryColors.BotanicalGreenLight
+                            }
                         ) {
                             Text(
-                                text = if (memo.hasEffectivePendingDue) {
-                                    "Due ${IndianCurrencyFormatter.formatInr(memo.effectiveDue, currencySymbol, false)}"
-                                } else "Paid",
+                                text = when {
+                                    isCarried -> "Carried To #$carriedToMemoNumber"
+                                    isActivelyDue -> "Due ${IndianCurrencyFormatter.formatInr(memo.effectiveDue, currencySymbol, false)}"
+                                    else -> "Paid"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (memo.hasEffectivePendingDue) NurseryColors.DueRed else NurseryColors.BotanicalGreen,
+                                color = when {
+                                    isCarried -> NurseryColors.MutedInk
+                                    isActivelyDue -> NurseryColors.DueRed
+                                    else -> NurseryColors.BotanicalGreen
+                                },
                                 maxLines = if (isLargeScale) 2 else 1,
                                 softWrap = isLargeScale,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)

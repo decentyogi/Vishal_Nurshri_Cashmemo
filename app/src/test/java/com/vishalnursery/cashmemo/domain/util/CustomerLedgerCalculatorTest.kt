@@ -3,6 +3,7 @@ package com.vishalnursery.cashmemo.domain.util
 import com.vishalnursery.cashmemo.domain.model.CashMemo
 import com.vishalnursery.cashmemo.domain.model.CustomerPayment
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CustomerLedgerCalculatorTest {
@@ -41,8 +42,105 @@ class CustomerLedgerCalculatorTest {
         val result = CustomerLedgerCalculator.calculate(listOf(m), emptyList())
         assertEquals(600.0, result.outstanding, 0.01)
         assertEquals(2060.0, result.totalPurchased, 0.01)
-        assertEquals(2360.0, result.totalPaid, 0.01)
+        assertEquals(1460.0, result.totalPaid, 0.01)
     }
+
+    @Test
+    fun statusNoteNeverSaysFullyPaidWhileOutstandingRemains() {
+        val b1 = CashMemo(
+            id = "b1",
+            memoNumber = "1001",
+            grandTotal = 2059.0,
+            previousDues = 0.0,
+            paidAmount = 1350.0,
+            balanceDue = 709.0,
+            paymentStatusNote = "Fully Paid",
+            createdAt = 100L
+        )
+        val b2 = CashMemo(
+            id = "b2",
+            memoNumber = "1002",
+            grandTotal = 2180.0,
+            previousDues = 709.0,
+            paidAmount = 2309.0,
+            balanceDue = 580.0,
+            paymentStatusNote = "Fully Paid",
+            createdAt = 200L
+        )
+        val result = CustomerLedgerCalculator.calculate(listOf(b1, b2), emptyList())
+        assertEquals(580.0, result.outstanding, 0.01)
+        assertEquals(4239.0, result.totalPurchased, 0.01)
+        assertEquals(3659.0, result.totalPaid, 0.01)
+        assertEquals("Carry Forward", result.lastStatusNote)
+    }
+
+    @Test
+    fun billedMinusPaidEqualsOutstandingAcrossGeneratedBillAndPaymentSequences() {
+        val random = java.util.Random(42L)
+        for (trial in 1..40) {
+            val memos = mutableListOf<CashMemo>()
+            val payments = mutableListOf<CustomerPayment>()
+            var runningOutstanding = 0.0
+            var t = 1_000_000L
+            for (step in 1..8) {
+                t += 10_000L
+                val carryPrevious = runningOutstanding > 0.009 && random.nextBoolean()
+                val prevDues = if (carryPrevious) runningOutstanding else 0.0
+                val grandTotal = roundTo2(100.0 + random.nextInt(3000))
+                val totalPayable = roundTo2(grandTotal + prevDues)
+                val paidNow = when (random.nextInt(3)) {
+                    0 -> 0.0
+                    1 -> roundTo2(totalPayable * (0.2 + random.nextDouble() * 0.6))
+                    else -> totalPayable
+                }
+                val dueNow = roundTo2(maxOf(0.0, totalPayable - paidNow))
+                memos += CashMemo(
+                    id = "m_${trial}_$step",
+                    memoNumber = "${1000 + trial * 10 + step}",
+                    grandTotal = grandTotal,
+                    subtotal = grandTotal,
+                    previousDues = prevDues,
+                    paidAmount = paidNow,
+                    balanceDue = dueNow,
+                    createdAt = t,
+                    updatedAt = t
+                )
+                runningOutstanding = if (carryPrevious) {
+                    dueNow
+                } else {
+                    roundTo2(maxOf(0.0, runningOutstanding + grandTotal - paidNow))
+                }
+
+                if (runningOutstanding > 10.0 && random.nextBoolean()) {
+                    t += 2_000L
+                    val payAmt = if (random.nextBoolean()) {
+                        runningOutstanding
+                    } else {
+                        roundTo2(runningOutstanding * 0.4)
+                    }
+                    payments += CustomerPayment(
+                        id = "p_${trial}_$step",
+                        customerId = "c1",
+                        amount = payAmt,
+                        createdAt = t
+                    )
+                    runningOutstanding = roundTo2(maxOf(0.0, runningOutstanding - payAmt))
+                }
+            }
+
+            val summary = CustomerLedgerCalculator.calculate(memos, payments)
+            assertEquals(runningOutstanding, summary.outstanding, 0.02)
+            assertEquals(
+                "Trial $trial invariant Billed - Paid == Outstanding violated",
+                summary.outstanding,
+                roundTo2(summary.totalPurchased - summary.totalPaid),
+                0.02
+            )
+            assertTrue(summary.totalPaid <= summary.totalPurchased + 0.009)
+        }
+    }
+
+    private fun roundTo2(v: Double): Double = kotlin.math.round(v * 100.0) / 100.0
 
     @Test
     fun plainBillPaidInFullGivesZeroOutstanding() {

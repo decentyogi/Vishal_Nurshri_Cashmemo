@@ -169,6 +169,7 @@ import com.vishalnursery.cashmemo.domain.util.IndianCurrencyFormatter
 import com.vishalnursery.cashmemo.domain.util.ParsedRateRow
 import com.vishalnursery.cashmemo.domain.util.PaymentAllocator
 import com.vishalnursery.cashmemo.domain.util.PlantNameMatcher
+import com.vishalnursery.cashmemo.domain.util.RollForward
 import com.vishalnursery.cashmemo.ui.components.AiPasteSheet
 import com.vishalnursery.cashmemo.ui.components.CollapsibleHeaderPanel
 import com.vishalnursery.cashmemo.ui.components.CompactCard
@@ -276,13 +277,18 @@ internal fun customerDisplayNote(customer: CustomerProfile): String? {
     if (note.isBlank()) return null
     val hasDue = customer.outstandingBalance > 0.009
     return if (hasDue) {
-        note
-    } else if (!note.equals("Fully Paid", ignoreCase = true) &&
-        !note.equals("Carry Forward", ignoreCase = true)
+        if (note.equals("Fully Paid", ignoreCase = true)) "Carry Forward" else note
+    } else if (
+        note.equals("Fully Paid", ignoreCase = true) ||
+        note.equals("Carry Forward", ignoreCase = true) ||
+        note.contains("due", ignoreCase = true) ||
+        note.contains("carry", ignoreCase = true) ||
+        note.contains("pending", ignoreCase = true) ||
+        note.contains("balance", ignoreCase = true)
     ) {
-        note
-    } else {
         null
+    } else {
+        note
     }
 }
 
@@ -2858,20 +2864,35 @@ internal fun CustomerAvatar(
 internal fun CustomerStatusPill(
     hasDue: Boolean,
     paidLabel: String = "Settled",
+    carriedToMemoNumber: String? = null,
     modifier: Modifier = Modifier
 ) {
-    val bgColor = if (hasDue) NurseryColors.DueRedContainer else NurseryColors.BotanicalGreenLight
-    val fgColor = if (hasDue) NurseryColors.DueRed else NurseryColors.BotanicalGreen
+    val isCarried = carriedToMemoNumber != null
+    val bgColor = when {
+        isCarried -> NurseryColors.CreamBackground
+        hasDue -> NurseryColors.DueRedContainer
+        else -> NurseryColors.BotanicalGreenLight
+    }
+    val fgColor = when {
+        isCarried -> NurseryColors.MutedInk
+        hasDue -> NurseryColors.DueRed
+        else -> NurseryColors.BotanicalGreen
+    }
+    val borderColor = if (isCarried) NurseryColors.OutlineSoft else fgColor.copy(alpha = 0.25f)
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = bgColor,
-        border = BorderStroke(1.dp, fgColor.copy(alpha = 0.25f)),
+        border = BorderStroke(1.dp, borderColor),
         modifier = modifier
     ) {
         Text(
-            text = if (hasDue) "Due" else paidLabel,
+            text = when {
+                isCarried -> "Carried To #$carriedToMemoNumber"
+                hasDue -> "Due"
+                else -> paidLabel
+            },
             style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = if (isCarried) FontFamily.Default else FontFamily.Monospace,
             fontWeight = FontWeight.ExtraBold,
             color = fgColor,
             maxLines = 1,
@@ -3626,6 +3647,7 @@ internal fun CustomerProfileHistoryContent(
         customerDisplayNote(customer)
     }
     val billsById = remember(bills) { bills.associateBy { it.id } }
+    val rollForwardTargets = remember(bills) { RollForward.computeForCustomer(bills) }
 
     Surface(
         modifier = Modifier
@@ -3971,9 +3993,15 @@ internal fun CustomerProfileHistoryContent(
                     }
                 } else {
                     items(bills, key = { "bill_${it.id}" }) { bill ->
-                        val billDue = bill.hasEffectivePendingDue
+                        val carriedTarget = rollForwardTargets[bill.id]
+                        val isCarried = carriedTarget != null
+                        val billDue = !isCarried && bill.hasEffectivePendingDue
                         CompactCard(
-                            startAccentColor = if (billDue) NurseryColors.DueRed else NurseryColors.BotanicalGreen
+                            startAccentColor = when {
+                                billDue -> NurseryColors.DueRed
+                                isCarried -> null
+                                else -> NurseryColors.BotanicalGreen
+                            }
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
@@ -3995,7 +4023,8 @@ internal fun CustomerProfileHistoryContent(
                                     trailing = {
                                         CustomerStatusPill(
                                             hasDue = billDue,
-                                            paidLabel = "Paid"
+                                            paidLabel = "Paid",
+                                            carriedToMemoNumber = carriedTarget?.carriedByMemoNumber
                                         )
                                     }
                                 )
@@ -4018,12 +4047,29 @@ internal fun CustomerProfileHistoryContent(
                                         fontFamily = FontFamily.Monospace,
                                         color = NurseryColors.BotanicalGreen
                                     )
+                                    if (carriedTarget != null) {
+                                        Text(
+                                            text = "Carried: ${IndianCurrencyFormatter.formatInr(bill.effectiveDue, currencySymbol)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = NurseryColors.MutedInk
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Due: ${IndianCurrencyFormatter.formatInr(bill.effectiveDue, currencySymbol)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = if (billDue) FontWeight.ExtraBold else FontWeight.Normal,
+                                            color = if (billDue) NurseryColors.DueRed else NurseryColors.MutedInk
+                                        )
+                                    }
+                                }
+
+                                if (carriedTarget != null) {
                                     Text(
-                                        text = "Due: ${IndianCurrencyFormatter.formatInr(bill.effectiveDue, currencySymbol)}",
+                                        text = "Carried forward into #${carriedTarget.carriedByMemoNumber}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = if (billDue) FontWeight.ExtraBold else FontWeight.Normal,
-                                        color = if (billDue) NurseryColors.DueRed else NurseryColors.MutedInk
+                                        color = NurseryColors.MutedInk
                                     )
                                 }
 

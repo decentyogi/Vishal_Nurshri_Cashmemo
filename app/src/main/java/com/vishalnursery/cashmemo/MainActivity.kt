@@ -516,6 +516,7 @@ fun CashmemoAppRoot(
                     orderStats = uiState.orderStats,
                     settings = uiState.settings,
                     centralSync = uiState.centralSync,
+                    rollForwardTargets = uiState.rollForwardTargets,
                     onResolveDuplicateNumber = viewModel::resolveDuplicateBillNumber,
                     onKeepDuplicateAsIs = viewModel::keepDuplicateNumberAsIs,
                     historyTab = uiState.historyTab,

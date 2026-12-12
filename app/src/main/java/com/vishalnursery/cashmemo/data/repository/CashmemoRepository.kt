@@ -24,6 +24,7 @@ import com.vishalnursery.cashmemo.domain.util.CustomerLedgerCalculator
 import com.vishalnursery.cashmemo.domain.util.CustomerMatcher
 import com.vishalnursery.cashmemo.domain.util.PaymentAllocator
 import com.vishalnursery.cashmemo.domain.util.PlantNameMatcher
+import com.vishalnursery.cashmemo.domain.util.RollForward
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -564,6 +565,7 @@ class CashmemoRepository(
                 if (importedTodos.isNotEmpty()) {
                     todoDao.upsertAll(importedTodos)
                 }
+                reconcileAllInconsistentCustomersLocked()
             }
 
             val currentSettings = settingsDataStore.getSettingsOnce()
@@ -617,11 +619,19 @@ class CashmemoRepository(
         val memos = memoDao.getAllMemosOnce().map {
             it.toDomain(laterPaid = laterPaidByMemo[it.memo.id] ?: 0.0)
         }
+        val customers = customerDao.getAllCustomersOnce().map { it.toDomain() }
+        val rollForwardTargets = RollForward.computeAcrossMemos(memos, customers)
         val sb = StringBuilder()
         sb.append('\uFEFF') // UTF-8 BOM so Excel opens Hindi characters properly
         sb.appendLine("MemoNumber,Date,CustomerName,Mobile,Address,Subtotal,Discount,Tax,PreviousDues,GrandTotal,PaidAmount,BalanceDue,PaymentMethod,Status")
         for (m in memos) {
-            val effectiveStatus = if (m.hasEffectivePendingDue) m.paymentStatusNote else "Fully Paid"
+            val carriedTarget = rollForwardTargets[m.id]
+            val effectiveDue = if (carriedTarget != null) 0.0 else m.effectiveDue
+            val effectiveStatus = when {
+                carriedTarget != null -> "Carried To #${carriedTarget.carriedByMemoNumber}"
+                m.hasEffectivePendingDue -> m.paymentStatusNote
+                else -> "Fully Paid"
+            }
             sb.appendLine(
                 listOf(
                     escapeCsvCell(m.memoNumber),
@@ -635,7 +645,7 @@ class CashmemoRepository(
                     m.previousDues.toString(),
                     m.grandTotal.toString(),
                     m.effectivePaid.toString(),
-                    m.effectiveDue.toString(),
+                    effectiveDue.toString(),
                     escapeCsvCell(m.paymentMethod),
                     escapeCsvCell(effectiveStatus)
                 ).joinToString(",")
@@ -750,6 +760,61 @@ class CashmemoRepository(
                 lastTransactionAt = if (summary.lastTransactionAt > 0L) summary.lastTransactionAt else matchedCustomer.lastTransactionAt
             ).toEntity()
         )
+    }
+
+    /**
+     * Repairs any customer ledger rows whose stored summary numbers or status note
+     * are inconsistent with the shared carry-forward & Billed - Paid == Outstanding rules.
+     */
+    suspend fun reconcileInconsistentCustomersOnce() = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            reconcileAllInconsistentCustomersLocked()
+        }
+    }
+
+    private suspend fun reconcileAllInconsistentCustomersLocked() {
+        val customers = customerDao.getAllCustomersOnce().map { it.toDomain() }
+        if (customers.isEmpty()) return
+        val needCheck = customers.any { c ->
+            val expectedPaid = round2(max(0.0, c.totalPurchased - c.outstandingBalance))
+            val paidMismatch = kotlin.math.abs(expectedPaid - round2(c.totalPaid)) > 0.009
+            val noteMismatch = (c.outstandingBalance > 0.009 && c.lastPromiseNote.equals("Fully Paid", ignoreCase = true)) ||
+                (c.outstandingBalance <= 0.009 && !c.lastPromiseNote.equals("Fully Paid", ignoreCase = true))
+            c.totalPaid > c.totalPurchased + 0.009 || paidMismatch || noteMismatch
+        }
+        if (!needCheck) return
+
+        val allMemos = memoDao.getAllMemosOnce().map { it.toDomain() }
+        val allPayments = paymentDao.getAllPaymentsOnce().map { it.toDomain() }
+        if (allMemos.isEmpty() && allPayments.isEmpty()) return
+
+        for (customer in customers) {
+            val custMemos = allMemos.filter { matchesCustomer(it.customerName, it.customerMobile, customer) }
+            val custPayments = allPayments.filter { p ->
+                p.customerId == customer.id || matchesCustomer(p.customerName, p.customerMobile, customer)
+            }
+            if (custMemos.isEmpty() && custPayments.isEmpty()) continue
+            val summary = CustomerLedgerCalculator.calculate(custMemos, custPayments)
+            val changed = kotlin.math.abs(summary.outstanding - round2(customer.outstandingBalance)) > 0.009 ||
+                kotlin.math.abs(summary.totalPurchased - round2(customer.totalPurchased)) > 0.009 ||
+                kotlin.math.abs(summary.totalPaid - round2(customer.totalPaid)) > 0.009 ||
+                summary.lastStatusNote != customer.lastPromiseNote
+            if (changed) {
+                customerDao.upsertCustomer(
+                    customer.copy(
+                        outstandingBalance = summary.outstanding,
+                        totalPurchased = summary.totalPurchased,
+                        totalPaid = summary.totalPaid,
+                        lastPromiseNote = summary.lastStatusNote,
+                        lastTransactionAt = if (summary.lastTransactionAt > 0L) {
+                            summary.lastTransactionAt
+                        } else {
+                            customer.lastTransactionAt
+                        }
+                    ).toEntity()
+                )
+            }
+        }
     }
 }
 

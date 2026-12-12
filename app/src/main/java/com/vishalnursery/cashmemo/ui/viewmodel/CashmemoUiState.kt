@@ -24,6 +24,7 @@ import com.vishalnursery.cashmemo.domain.sync.SyncAuthState
 import com.vishalnursery.cashmemo.domain.sync.SyncConnectionState
 import com.vishalnursery.cashmemo.domain.sync.SyncStatus
 import com.vishalnursery.cashmemo.domain.util.ParsedRateRow
+import com.vishalnursery.cashmemo.domain.util.RollForwardTarget
 
 enum class AppDestination(val label: String) {
     SCANNER("Scan"),
@@ -156,6 +157,7 @@ data class CashmemoUiState(
     val editor: EditorUiState = EditorUiState(),
     val allMemos: List<CashMemo> = emptyList(),
     val filteredMemos: List<CashMemo> = emptyList(),
+    val rollForwardTargets: Map<String, RollForwardTarget> = emptyMap(),
     val allOrders: List<CashMemo> = emptyList(),
     val filteredOrders: List<CashMemo> = emptyList(),
     val orderStats: OrderStats = OrderStats(),

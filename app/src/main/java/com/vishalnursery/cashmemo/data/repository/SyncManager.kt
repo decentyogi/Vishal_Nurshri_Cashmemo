@@ -6,6 +6,7 @@ import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.vishalnursery.cashmemo.data.local.CashmemoDatabase
 import com.vishalnursery.cashmemo.data.local.SettingsDataStore
+import com.vishalnursery.cashmemo.data.local.entity.CustomerPhotoEntity
 import com.vishalnursery.cashmemo.data.remote.DynamicBaseUrlClient
 import com.vishalnursery.cashmemo.data.remote.dto.BackupPayloadDto
 import com.vishalnursery.cashmemo.data.remote.dto.BillDto
@@ -15,6 +16,7 @@ import com.vishalnursery.cashmemo.domain.model.CashMemo
 import com.vishalnursery.cashmemo.domain.model.CustomerProfile
 import com.vishalnursery.cashmemo.domain.model.PlantRate
 import com.vishalnursery.cashmemo.domain.model.round2
+import com.vishalnursery.cashmemo.domain.util.CustomerPhotoCodec
 import com.vishalnursery.cashmemo.ui.viewmodel.SyncDryRunResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -62,6 +64,7 @@ class SyncManager(
 ) {
     private val memoDao = database.memoDao()
     private val customerDao = database.customerDao()
+    private val customerPhotoDao = database.customerPhotoDao()
     private val rateDao = database.plantRateDao()
     private val paymentDao = database.paymentDao()
     private val noteDao = database.noteDao()
@@ -92,8 +95,14 @@ class SyncManager(
 
     suspend fun createSafetySnapshot(): File = withContext(Dispatchers.IO) {
         val settings = settingsDataStore.getSettingsOnce()
+        val photosByCustomerId = customerPhotoDao.getAllPhotosOnce().associateBy { it.customerId }
         val memos = memoDao.getEverythingOnce().map { it.toDomain().toDto() }
-        val customers = customerDao.getAllCustomersOnce().map { it.toDomain().toDto() }
+        val customers = customerDao.getAllCustomersOnce().map { c ->
+            val photoB64 = photosByCustomerId[c.id]?.imageBytes
+                ?.takeIf { CustomerPhotoCodec.hasValidImageBytesHeader(it) }
+                ?.let { CustomerPhotoCodec.encodeBase64(it) }
+            c.toDomain().toDto().copy(photoBase64 = photoB64)
+        }
         val rates = rateDao.getAllRatesOnce().map { it.toDomain().toDto() }
         val payments = paymentDao.getAllPaymentsOnce().map { it.toDomain().toDto() }
         val notes = noteDao.getAllNotesOnce().map { it.toDomain().toDto() }
@@ -142,8 +151,15 @@ class SyncManager(
             val json = file.readText(Charsets.UTF_8)
             val payload = parseValidatedBackupJson(gson, json)
 
-            val memos = payload.bills.orSafeNonNull().map { it.toDomain(synced = false) }
-            val customers = payload.customers.orSafeNonNull().map { it.toDomain().toEntity() }
+            val rawCustomers = payload.customers.orSafeNonNull()
+            val customers = rawCustomers.map { it.toDomain().toEntity() }
+            val now = System.currentTimeMillis()
+            val photos = rawCustomers.mapIndexedNotNull { index, dto ->
+                val targetId = customers[index].id
+                CustomerPhotoCodec.decodeValidSyncedPhotoBytes(dto.photoBase64)?.let { bytes ->
+                    CustomerPhotoEntity(customerId = targetId, imageBytes = bytes, updatedAt = now)
+                }
+            }
             val rates = payload.rates.orSafeNonNull().map { it.toDomain().toEntity() }
             val payments = payload.payments.orSafeNonNull().map { it.toDomain() }
             val notesReinserted = payload.notes.orSafeNonNull().map { it.toDomain().toEntity() }
@@ -155,6 +171,9 @@ class SyncManager(
                 }
                 if (customers.isNotEmpty()) {
                     customerDao.upsertAll(customers)
+                }
+                if (photos.isNotEmpty()) {
+                    customerPhotoDao.upsertAll(photos)
                 }
                 if (rates.isNotEmpty()) {
                     rateDao.upsertAll(rates)
@@ -457,6 +476,7 @@ class SyncManager(
                         for (c in local) {
                             if (!remoteIds.contains(c.id)) {
                                 customerDao.deleteCustomerById(c.id)
+                                customerPhotoDao.deletePhoto(c.id)
                                 deleted++
                             }
                         }
@@ -515,9 +535,14 @@ class SyncManager(
 
         if (scopes.syncCustomers) {
             val customers = customerDao.getAllCustomersOnce().map { it.toDomain() }
+            val photosByCustomerId = customerPhotoDao.getAllPhotosOnce().associateBy { it.customerId }
             for ((idx, cust) in customers.withIndex()) {
                 onProgress("Pushing customers (${idx + 1}/${customers.size})...")
-                val success = runCatching { api.saveCustomer(cust.toDto()).success }.getOrElse { false }
+                val photoB64 = photosByCustomerId[cust.id]?.imageBytes
+                    ?.takeIf { CustomerPhotoCodec.hasValidImageBytesHeader(it) }
+                    ?.let { CustomerPhotoCodec.encodeBase64(it) }
+                val dto = cust.toDto().copy(photoBase64 = photoB64)
+                val success = runCatching { api.saveCustomer(dto).success }.getOrElse { false }
                 if (success) pushed++
             }
         }
@@ -587,11 +612,31 @@ class SyncManager(
                 onProgress("Merging customers (${idx + 1}/${remoteCusts.size})...")
                 val matched = findMatchingCustomerInLocal(remote, localCusts)
                 if (matched == null) {
-                    customerDao.upsertCustomer(remote.toDomain().toEntity())
+                    val inserted = remote.toDomain()
+                    customerDao.upsertCustomer(inserted.toEntity())
+                    CustomerPhotoCodec.decodeValidSyncedPhotoBytes(remote.photoBase64)?.let { bytes ->
+                        customerPhotoDao.upsertPhoto(
+                            CustomerPhotoEntity(
+                                customerId = inserted.id,
+                                imageBytes = bytes,
+                                updatedAt = maxOf(remote.lastTransactionAt, System.currentTimeMillis())
+                            )
+                        )
+                    }
                     pulled++
                 } else if (remote.lastTransactionAt > matched.lastTransactionAt) {
                     // Remote is strictly newer
-                    customerDao.upsertCustomer(remote.toDomain().toEntity())
+                    val updated = remote.toDomain()
+                    customerDao.upsertCustomer(updated.toEntity())
+                    CustomerPhotoCodec.decodeValidSyncedPhotoBytes(remote.photoBase64)?.let { bytes ->
+                        customerPhotoDao.upsertPhoto(
+                            CustomerPhotoEntity(
+                                customerId = updated.id,
+                                imageBytes = bytes,
+                                updatedAt = maxOf(remote.lastTransactionAt, System.currentTimeMillis())
+                            )
+                        )
+                    }
                     pulled++
                 }
             }

@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import com.vishalnursery.cashmemo.data.local.entity.CashMemoEntity
 import com.vishalnursery.cashmemo.data.local.entity.CustomerEntity
+import com.vishalnursery.cashmemo.data.local.entity.CustomerPhotoEntity
 import com.vishalnursery.cashmemo.data.local.entity.MemoItemEntity
 import com.vishalnursery.cashmemo.data.local.entity.MemoWithItems
 import com.vishalnursery.cashmemo.data.local.entity.NoteEntity
@@ -105,6 +106,47 @@ interface CustomerDao {
 
     @Query("DELETE FROM customers WHERE id IN (:ids)")
     suspend fun deleteCustomersByIds(ids: List<String>)
+}
+
+data class CustomerPhotoMeta(
+    val customerId: String,
+    val updatedAt: Long
+)
+
+@Dao
+interface CustomerPhotoDao {
+
+    @Query("SELECT customerId, updatedAt FROM customer_photos")
+    fun observeAllPhotoMeta(): Flow<List<CustomerPhotoMeta>>
+
+    @Query("SELECT customerId, updatedAt FROM customer_photos")
+    suspend fun getAllPhotoMetaOnce(): List<CustomerPhotoMeta>
+
+    @Query("SELECT * FROM customer_photos WHERE customerId = :customerId LIMIT 1")
+    suspend fun getPhoto(customerId: String): CustomerPhotoEntity?
+
+    @Query("SELECT * FROM customer_photos")
+    suspend fun getAllPhotosOnce(): List<CustomerPhotoEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPhoto(photo: CustomerPhotoEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(photos: List<CustomerPhotoEntity>)
+
+    @Query("DELETE FROM customer_photos WHERE customerId = :customerId")
+    suspend fun deletePhoto(customerId: String)
+
+    @Transaction
+    suspend fun migrateCustomerId(oldCustomerId: String, newCustomerId: String) {
+        if (oldCustomerId == newCustomerId) return
+        val existingOld = getPhoto(oldCustomerId) ?: return
+        val existingNew = getPhoto(newCustomerId)
+        if (existingNew == null || existingOld.updatedAt > existingNew.updatedAt) {
+            upsertPhoto(existingOld.copy(customerId = newCustomerId))
+        }
+        deletePhoto(oldCustomerId)
+    }
 }
 
 @Dao

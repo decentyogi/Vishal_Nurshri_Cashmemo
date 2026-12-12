@@ -4,6 +4,9 @@
         name="scans"
         path="scans/" />
     <cache-path
+        name="customer_photos"
+        path="customer_photos/" />
+    <cache-path
         name="updates"
         path="updates/" />
     <files-path

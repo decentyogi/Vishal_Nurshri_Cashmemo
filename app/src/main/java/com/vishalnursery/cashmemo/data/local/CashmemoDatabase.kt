@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.vishalnursery.cashmemo.data.local.dao.CustomerDao
+import com.vishalnursery.cashmemo.data.local.dao.CustomerPhotoDao
 import com.vishalnursery.cashmemo.data.local.dao.MemoDao
 import com.vishalnursery.cashmemo.data.local.dao.NoteDao
 import com.vishalnursery.cashmemo.data.local.dao.PaymentDao
@@ -15,6 +16,7 @@ import com.vishalnursery.cashmemo.data.local.dao.SyncDao
 import com.vishalnursery.cashmemo.data.local.dao.TodoDao
 import com.vishalnursery.cashmemo.data.local.entity.CashMemoEntity
 import com.vishalnursery.cashmemo.data.local.entity.CustomerEntity
+import com.vishalnursery.cashmemo.data.local.entity.CustomerPhotoEntity
 import com.vishalnursery.cashmemo.data.local.entity.MemoItemEntity
 import com.vishalnursery.cashmemo.data.local.entity.NoteEntity
 import com.vishalnursery.cashmemo.data.local.entity.PaymentAllocationEntity
@@ -29,6 +31,7 @@ import com.vishalnursery.cashmemo.data.local.entity.TodoEntity
         CashMemoEntity::class,
         MemoItemEntity::class,
         CustomerEntity::class,
+        CustomerPhotoEntity::class,
         PlantRateEntity::class,
         PaymentEntity::class,
         PaymentAllocationEntity::class,
@@ -37,12 +40,13 @@ import com.vishalnursery.cashmemo.data.local.entity.TodoEntity
         SyncOutboxEntity::class,
         SyncMetaEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class CashmemoDatabase : RoomDatabase() {
     abstract fun memoDao(): MemoDao
     abstract fun customerDao(): CustomerDao
+    abstract fun customerPhotoDao(): CustomerPhotoDao
     abstract fun plantRateDao(): PlantRateDao
     abstract fun paymentDao(): PaymentDao
     abstract fun noteDao(): NoteDao
@@ -167,13 +171,27 @@ abstract class CashmemoDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `customer_photos` (
+                        `customerId` TEXT NOT NULL PRIMARY KEY,
+                        `imageBytes` BLOB NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): CashmemoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     CashmemoDatabase::class.java,
                     "vishal_cashmemo_db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build().also { INSTANCE = it }
             }
         }

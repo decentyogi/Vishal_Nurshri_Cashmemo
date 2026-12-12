@@ -3,6 +3,7 @@ package com.vishalnursery.cashmemo.data.sync
 import androidx.room.withTransaction
 import com.vishalnursery.cashmemo.data.local.CashmemoDatabase
 import com.vishalnursery.cashmemo.data.local.SettingsDataStore
+import com.vishalnursery.cashmemo.data.local.entity.CustomerPhotoEntity
 import com.vishalnursery.cashmemo.data.local.entity.SyncMetaEntity
 import com.vishalnursery.cashmemo.data.remote.dto.BillDto
 import com.vishalnursery.cashmemo.data.remote.dto.CustomerDto
@@ -28,6 +29,7 @@ import com.vishalnursery.cashmemo.domain.sync.ShopSettings
 import com.vishalnursery.cashmemo.domain.sync.SyncEntityType
 import com.vishalnursery.cashmemo.domain.util.CustomerLedgerCalculator
 import com.vishalnursery.cashmemo.domain.util.CustomerMatcher
+import com.vishalnursery.cashmemo.domain.util.CustomerPhotoCodec
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -48,6 +50,7 @@ class RemoteSyncApplier(
 ) {
     private val memoDao = database.memoDao()
     private val customerDao = database.customerDao()
+    private val customerPhotoDao = database.customerPhotoDao()
     private val rateDao = database.plantRateDao()
     private val paymentDao = database.paymentDao()
     private val noteDao = database.noteDao()
@@ -162,8 +165,13 @@ class RemoteSyncApplier(
             // 2. Customers (never trust remote derived ledger totals)
             for (env in customers) {
                 val existingEntity = customerDao.getCustomerById(env.id)
+                val existingPhoto = customerPhotoDao.getPhoto(env.id)
                 val meta = syncDao.getMeta(SyncEntityType.CUSTOMER.wireName, env.id)
-                val entityTs = maxOf(existingEntity?.lastTransactionAt ?: 0L, existingEntity?.createdAt ?: 0L)
+                val entityTs = maxOf(
+                    existingEntity?.lastTransactionAt ?: 0L,
+                    existingEntity?.createdAt ?: 0L,
+                    existingPhoto?.updatedAt ?: 0L
+                )
                 val localUpdatedAt = maxOf(meta?.localUpdatedAt ?: 0L, entityTs)
                 val shouldApply = LwwResolver.shouldApplyPull(
                     localUpdatedAt = localUpdatedAt,
@@ -179,6 +187,7 @@ class RemoteSyncApplier(
                     if (existingEntity != null) {
                         customerDao.deleteCustomerById(env.id)
                     }
+                    customerPhotoDao.deletePhoto(env.id)
                     val effectiveUpdatedAt = maxOf(env.updatedAt, env.deletedAt)
                     syncDao.upsertMeta(
                         SyncMetaEntity(
@@ -198,6 +207,21 @@ class RemoteSyncApplier(
                         existingLocal = existingEntity?.toDomain()?.toDto()
                     )
                     customerDao.upsertCustomer(merged.toDomain().toEntity())
+                    val rawPhotoB64 = env.data.photoBase64
+                    if (rawPhotoB64.isNullOrBlank()) {
+                        customerPhotoDao.deletePhoto(env.id)
+                    } else {
+                        val decodedPhoto = CustomerPhotoCodec.decodeValidSyncedPhotoBytes(rawPhotoB64)
+                        if (decodedPhoto != null) {
+                            customerPhotoDao.upsertPhoto(
+                                CustomerPhotoEntity(
+                                    customerId = env.id,
+                                    imageBytes = decodedPhoto,
+                                    updatedAt = env.updatedAt
+                                )
+                            )
+                        }
+                    }
                     affectedCustomerIds += env.id
                     affectedCustomerKeys += merged.name to merged.phoneNumber
                     syncDao.upsertMeta(

@@ -85,6 +85,28 @@ data class CustomerEntity(
     val createdAt: Long
 )
 
+@Entity(tableName = "customer_photos")
+data class CustomerPhotoEntity(
+    @PrimaryKey val customerId: String,
+    @ColumnInfo(typeAffinity = ColumnInfo.BLOB) val imageBytes: ByteArray,
+    val updatedAt: Long
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is CustomerPhotoEntity) return false
+        return customerId == other.customerId &&
+            updatedAt == other.updatedAt &&
+            imageBytes.contentEquals(other.imageBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = customerId.hashCode()
+        result = 31 * result + imageBytes.contentHashCode()
+        result = 31 * result + updatedAt.hashCode()
+        return result
+    }
+}
+
 @Entity(tableName = "plant_rates")
 data class PlantRateEntity(
     @PrimaryKey val id: String,

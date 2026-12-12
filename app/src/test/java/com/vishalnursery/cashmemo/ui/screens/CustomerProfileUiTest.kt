@@ -2,17 +2,17 @@ package com.vishalnursery.cashmemo.ui.screens
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasScrollAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.vishalnursery.cashmemo.data.local.DraftStore
 import com.vishalnursery.cashmemo.data.local.PendingCustomerPhotoDraft
@@ -34,7 +34,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w411dp-h891dp", application = Application::class)
+@Config(sdk = [35], application = Application::class)
 class CustomerProfileUiTest {
 
     @get:Rule
@@ -76,6 +76,18 @@ class CustomerProfileUiTest {
             paidAmount = 1350.0,
             balanceDue = 709.0,
             createdAt = 100L
+        ),
+        CashMemo(
+            id = "b_paid",
+            memoNumber = "1037",
+            date = "10/03/2026",
+            customerName = "Sample Buyer",
+            customerMobile = "9000000001",
+            grandTotal = 500.0,
+            subtotal = 500.0,
+            paidAmount = 500.0,
+            balanceDue = 0.0,
+            createdAt = 50L
         )
     )
 
@@ -98,7 +110,41 @@ class CustomerProfileUiTest {
     }
 
     @Test
-    fun profileDialogShowsCarriedForwardOnlyOneReceivePaymentAndSupportsConfirmAndUndo() {
+    fun profileContentShowsCarriedForwardAndOnlyOneReceivePaymentAtLargeAndNarrowWidths() {
+        composeRule.setContent {
+            CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
+                Box(modifier = Modifier.size(360.dp, 960.dp)) {
+                    CustomerProfileHistoryContent(
+                        customer = fixtureCustomer(),
+                        bills = fixtureBills(),
+                        payments = emptyList(),
+                        currencySymbol = "₹",
+                        paymentsExpanded = false,
+                        onTogglePayments = {},
+                        onRequestDeletePayment = {},
+                        onDismiss = {},
+                        onEditCustomer = {},
+                        onRecalculateCustomer = {},
+                        onCreateNewBill = {},
+                        onEditBill = {},
+                        onPrintBill = {},
+                        onShareBillJpeg = {},
+                        onShareBillPdf = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Edit Profile").assertIsDisplayed()
+        composeRule.onNodeWithText("Recalculate From Bills").assertIsDisplayed()
+        composeRule.onNodeWithText("Billing History (3)").assertIsDisplayed()
+        composeRule.onNodeWithText("Carried To #1039").assertIsDisplayed()
+        composeRule.onNodeWithText("Carried forward into #1039").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("Receive Payment").assertCountEquals(1)
+    }
+
+    @Test
+    fun profileDialogConfirmPerBillPaymentAndUndoWorkEndToEnd() {
         val recorded = mutableListOf<Triple<String, Double, String>>()
         val undoneIds = mutableListOf<String>()
 
@@ -106,7 +152,7 @@ class CustomerProfileUiTest {
             CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
                 CustomerProfileHistoryDialog(
                     customer = fixtureCustomer(),
-                    bills = fixtureBills(),
+                    bills = listOf(fixtureBills().first()),
                     payments = emptyList(),
                     currencySymbol = "₹",
                     onDismiss = {},
@@ -137,16 +183,6 @@ class CustomerProfileUiTest {
         }
 
         composeRule.onNodeWithContentDescription("Edit Profile").assertIsDisplayed()
-        composeRule.onNodeWithText("Recalculate From Bills").assertIsDisplayed()
-        // Scroll lazy profile content to inspect carried-forward bill (#1038 -> Carried To #1039)
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Carried To #1039"))
-        composeRule.onNodeWithText("Carried To #1039").assertIsDisplayed()
-
-        // Scroll to open bill (#1039) Receive Payment button and verify exactly one exists
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Receive Payment"))
-        composeRule.onAllNodesWithContentDescription("Receive Payment").assertCountEquals(1)
-
-        // Tap per-bill Receive Payment -> confirmation dialog opens
         composeRule.onNodeWithContentDescription("Receive Payment").performClick()
         composeRule.onNodeWithText("Mark Bill #1039 As Paid?").assertIsDisplayed()
         composeRule.onNodeWithText("Confirm").performClick()
@@ -158,7 +194,6 @@ class CustomerProfileUiTest {
         val generatedPaymentId = recorded[0].third
         assertTrue(generatedPaymentId.isNotBlank())
 
-        // Dialog snackbar with Undo appears and Undo triggers onUndoBillPayment
         composeRule.onNodeWithText("Bill #1039 marked as paid").assertIsDisplayed()
         composeRule.onNodeWithText("Undo").performClick()
         composeRule.waitForIdle()

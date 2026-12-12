@@ -45,7 +45,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -3696,7 +3698,8 @@ internal fun CustomerProfileHistoryDialog(
     onEditBill: (CashMemo) -> Unit,
     onPrintBill: (CashMemo) -> Unit,
     onShareBillJpeg: (CashMemo) -> Unit,
-    onShareBillPdf: (CashMemo) -> Unit
+    onShareBillPdf: (CashMemo) -> Unit,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -4419,7 +4422,8 @@ internal fun CustomerProfileHistoryDialog(
                 onEditBill = onEditBill,
                 onPrintBill = onPrintBill,
                 onShareBillJpeg = onShareBillJpeg,
-                onShareBillPdf = onShareBillPdf
+                onShareBillPdf = onShareBillPdf,
+                listState = listState
             )
 
             SnackbarHost(
@@ -4461,7 +4465,8 @@ internal fun CustomerProfileHistoryContent(
     onEditBill: (CashMemo) -> Unit,
     onPrintBill: (CashMemo) -> Unit,
     onShareBillJpeg: (CashMemo) -> Unit,
-    onShareBillPdf: (CashMemo) -> Unit
+    onShareBillPdf: (CashMemo) -> Unit,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val isLargeScale = LocalAppFontScale.current >= CompactTokens.LARGE_SCALE_THRESHOLD
     val hasDue = customer.outstandingBalance > 0.009
@@ -4596,6 +4601,7 @@ internal fun CustomerProfileHistoryContent(
 
             // Single scrollable unit for Summary, CTA, Payments & Billing History
             OverscrollLazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),

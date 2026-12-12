@@ -3,7 +3,13 @@ package com.vishalnursery.cashmemo.ui.screens
 import android.app.Application
 import android.content.Context
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -12,7 +18,6 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.vishalnursery.cashmemo.data.local.DraftStore
 import com.vishalnursery.cashmemo.data.local.PendingCustomerPhotoDraft
@@ -111,9 +116,17 @@ class CustomerProfileUiTest {
 
     @Test
     fun profileContentShowsCarriedForwardAndOnlyOneReceivePaymentAtLargeAndNarrowWidths() {
+        var scrollIndex by mutableIntStateOf(0)
+
         composeRule.setContent {
             CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
-                Box(modifier = Modifier.size(360.dp, 960.dp)) {
+                val listState = remember { LazyListState() }
+                LaunchedEffect(scrollIndex) {
+                    if (scrollIndex > 0) {
+                        listState.scrollToItem(scrollIndex)
+                    }
+                }
+                Box(modifier = Modifier.fillMaxSize()) {
                     CustomerProfileHistoryContent(
                         customer = fixtureCustomer(),
                         bills = fixtureBills(),
@@ -129,14 +142,20 @@ class CustomerProfileUiTest {
                         onEditBill = {},
                         onPrintBill = {},
                         onShareBillJpeg = {},
-                        onShareBillPdf = {}
+                        onShareBillPdf = {},
+                        listState = listState
                     )
                 }
             }
         }
 
+        // Top section (index 0): Header Edit + Close & Summary Recalculate From Bills
         composeRule.onNodeWithContentDescription("Edit Profile").assertIsDisplayed()
         composeRule.onNodeWithText("Recalculate From Bills").assertIsDisplayed()
+
+        // Scroll straight to Billing History header + bill cards
+        scrollIndex = 3
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Billing History (3)").assertIsDisplayed()
         composeRule.onNodeWithText("Carried To #1039").assertIsDisplayed()
         composeRule.onNodeWithText("Carried forward into #1039").assertIsDisplayed()
@@ -147,9 +166,14 @@ class CustomerProfileUiTest {
     fun profileDialogConfirmPerBillPaymentAndUndoWorkEndToEnd() {
         val recorded = mutableListOf<Triple<String, Double, String>>()
         val undoneIds = mutableListOf<String>()
+        var scrollIndex by mutableIntStateOf(4)
 
         composeRule.setContent {
             CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
+                val listState = remember { LazyListState(firstVisibleItemIndex = 4) }
+                LaunchedEffect(scrollIndex) {
+                    listState.scrollToItem(scrollIndex)
+                }
                 CustomerProfileHistoryDialog(
                     customer = fixtureCustomer(),
                     bills = listOf(fixtureBills().first()),
@@ -177,7 +201,8 @@ class CustomerProfileUiTest {
                     onEditBill = {},
                     onPrintBill = {},
                     onShareBillJpeg = {},
-                    onShareBillPdf = {}
+                    onShareBillPdf = {},
+                    listState = listState
                 )
             }
         }

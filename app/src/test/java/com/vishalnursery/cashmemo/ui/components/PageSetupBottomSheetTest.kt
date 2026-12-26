@@ -174,15 +174,23 @@ class PageSetupBottomSheetTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Default for this layout is 16").performScrollTo().assertIsDisplayed()
 
-        // Step +1 -> 17 -> Reset To Default becomes enabled
+        // Step +1 -> 17 -> Reset To Default becomes enabled; save and assert SettingsScreen emits 17
         composeRule.onNodeWithContentDescription("Increase Items Per Page").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Reset To Default").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithText("Ask Before Exporting Multi-Page Bills").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Save").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, savedSettings.size)
+        assertEquals(BillExportLayout.MODERN_RECEIPT, savedSettings[0].billExportLayout)
+        assertEquals(17, savedSettings[0].itemsPerPage)
+        assertFalse(savedSettings[0].askItemsPerPageOnExport)
 
         // Reset clears back to null
         composeRule.onNodeWithText("Reset To Default").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Reset To Default").assertIsNotEnabled()
-        assertNull(savedSettings.firstOrNull()?.itemsPerPage)
     }
 }

@@ -282,35 +282,6 @@ class BillDocumentRendererPaginationAndLegibilityTest {
         }
     }
 
-    private fun rendersNonBlankAtA4(memo: CashMemo, layout: BillExportLayout, perPage: Int): Boolean {
-        val bmp = Bitmap.createBitmap(BillDocumentRenderer.PDF_A4_W, BillDocumentRenderer.PDF_A4_H, Bitmap.Config.ARGB_8888)
-        return try {
-            val canvas = Canvas(bmp)
-            canvas.drawColor(Color.WHITE)
-            val scale = min(BillDocumentRenderer.PDF_A4_W / 1800f, BillDocumentRenderer.PDF_A4_H / 2546f)
-            canvas.save()
-            canvas.translate(
-                (BillDocumentRenderer.PDF_A4_W - 1800f * scale) / 2f,
-                (BillDocumentRenderer.PDF_A4_H - 2546f * scale) / 2f
-            )
-            canvas.scale(scale, scale)
-            val settings = testSettings(layout, perPage)
-            val pages = BillDocumentRenderer.calculatePageCount(memo, layout, perPage)
-            BillDocumentRenderer.renderPage(canvas, memo, settings, 0, pages)
-            canvas.restore()
-            val bg = bmp.getPixel(5, 5)
-            var nonBg = 0
-            for (y in 20 until BillDocumentRenderer.PDF_A4_H - 20 step 8) {
-                for (x in 20 until BillDocumentRenderer.PDF_A4_W - 20 step 8) {
-                    if (bmp.getPixel(x, y) != bg) nonBg++
-                }
-            }
-            nonBg > 40
-        } finally {
-            bmp.recycle()
-        }
-    }
-
     private fun hasModernFooterCollision(memo: CashMemo, perPage: Int): Boolean {
         val bitmap = Bitmap.createBitmap(1800, 2546, Bitmap.Config.ARGB_8888)
         return try {

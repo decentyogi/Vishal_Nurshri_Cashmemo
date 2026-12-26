@@ -85,7 +85,7 @@ class PaginationSettingsAndSyncTest {
         assertTrue(mergedLegacy.askItemsPerPageOnExport)
         assertNull(mergedLegacy.itemsPerPage)
 
-        store.clearAll()
+        store.clearSettingsForm()
     }
 
     @Test

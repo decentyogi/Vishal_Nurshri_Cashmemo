@@ -159,14 +159,12 @@ class BillDocumentRendererGoldenTest {
             }
             val qty = (idx * 3 + (if (idx % 2 == 0) 0.5 else 0.0))
             val rate = round2(25.0 + idx * 7.25)
-            val amt = round2(qty * rate)
             MemoItem(
                 id = "it_$idx",
                 serialNo = idx,
                 description = desc,
                 quantity = qty,
-                rate = rate,
-                amount = amt
+                rate = rate
             )
         }
 

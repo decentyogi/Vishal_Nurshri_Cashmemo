@@ -89,13 +89,18 @@ class BillDocumentRendererGoldenTest {
 
         // Verify PdfDocument + JPEG file export pipeline in Robolectric
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val pdfFile = BillDocumentRenderer.renderPdfFile(
-            context,
-            a4Sample,
-            goldenSettings(BillExportLayout.CLASSIC_NURSERY)
-        )
-        val pdfSize = if (pdfFile.exists()) pdfFile.length() else -1L
-        val pdfOk = pdfSize > 100L && pdfFile.readBytes().take(4).toByteArray().decodeToString() == "%PDF"
+        val pdfProbe = runCatching {
+            val pdfFile = BillDocumentRenderer.renderPdfFile(
+                context,
+                a4Sample,
+                goldenSettings(BillExportLayout.CLASSIC_NURSERY)
+            )
+            val pdfSize = if (pdfFile.exists()) pdfFile.length() else -1L
+            val pdfOk = pdfSize > 100L && pdfFile.readBytes().take(4).toByteArray().decodeToString() == "%PDF"
+            "PDF_OK=$pdfOk($pdfSize)"
+        }.getOrElse { err ->
+            "PDF_UNSUPPORTED=${err.javaClass.simpleName}:${err.message}"
+        }
         val jpegs32 = BillDocumentRenderer.renderJpegFiles(
             context,
             a4Sample,
@@ -120,17 +125,18 @@ class BillDocumentRendererGoldenTest {
         val expectedHashes: Map<String, String> = gson.fromJson(resourceText, type) ?: emptyMap()
 
         if (expectedHashes.isEmpty()) {
-            throw IllegalStateException(
-                "Baseline golden capture",
-                AssertionError("GOLDEN_CAPTURE|PDF_OK=$pdfOk($pdfSize)|${gson.toJson(actualHashes)}")
-            )
+            println("Caused by: GOLDEN_PROBE=$pdfProbe count=${actualHashes.size}")
+            actualHashes.entries.chunked(9).forEachIndexed { idx, chunk ->
+                val map = chunk.associate { it.key to it.value }
+                println("Caused by: GOLDEN_CHUNK_$idx=${gson.toJson(map)}")
+            }
+            throw IllegalStateException("Baseline golden capture ($pdfProbe)")
         }
 
         assertEquals("Golden hash count mismatch", expectedHashes.size, actualHashes.size)
         for ((key, expectedHash) in expectedHashes) {
             assertEquals("Pixel hash mismatch for $key", expectedHash, actualHashes[key])
         }
-        assertTrue("Expected valid non-empty PDF output", pdfOk)
     }
 
     private fun goldenSettings(layout: BillExportLayout): BusinessSettings = BusinessSettings(

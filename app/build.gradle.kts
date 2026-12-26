@@ -87,6 +87,10 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                it.testLogging {
+                    showStandardStreams = true
+                    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                }
                 val robolectricCacheDir = layout.buildDirectory.dir("robolectric-jars").get().asFile
                 it.systemProperty("robolectric.dependency.dir", robolectricCacheDir.absolutePath)
                 it.systemProperty("robolectric.offline", "true")

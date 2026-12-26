@@ -61,19 +61,27 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.gson.Gson
 import com.vishalnursery.cashmemo.data.local.AppearancePreferencesStore
 import com.vishalnursery.cashmemo.data.local.DraftStore
 import com.vishalnursery.cashmemo.data.local.UpdaterPreferencesStore
 import com.vishalnursery.cashmemo.data.update.UpdateChecker
+import com.vishalnursery.cashmemo.domain.model.BusinessSettings
+import com.vishalnursery.cashmemo.domain.model.CashMemo
+import com.vishalnursery.cashmemo.domain.util.BillPagination
 import com.vishalnursery.cashmemo.ui.components.BeforeYouInstallSheet
 import com.vishalnursery.cashmemo.ui.components.BillDocumentRenderer
 import com.vishalnursery.cashmemo.ui.components.CashmemoPrintHelper
 import com.vishalnursery.cashmemo.ui.components.LocalBottomOverlayInset
 import com.vishalnursery.cashmemo.ui.components.OfflineShareConfirmDialog
+import com.vishalnursery.cashmemo.ui.components.PageSetupBottomSheet
+import com.vishalnursery.cashmemo.ui.components.PageSetupExportAction
 import com.vishalnursery.cashmemo.ui.components.SaveRetryDialog
+import com.vishalnursery.cashmemo.ui.components.SavedPageSetupPayload
 import com.vishalnursery.cashmemo.ui.components.ShareExportHelper
 import com.vishalnursery.cashmemo.ui.components.SyncStatusChip
 import com.vishalnursery.cashmemo.ui.components.TakenNumberDialog
+import com.vishalnursery.cashmemo.ui.components.shouldPromptPageSetup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -153,6 +161,13 @@ fun CashmemoAppRoot(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var pendingPlayProtectApkPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val exportGson = remember { Gson() }
+    var pendingPageSetupJson by rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingPageSetup = remember(pendingPageSetupJson) {
+        pendingPageSetupJson?.let { raw ->
+            runCatching { exportGson.fromJson(raw, SavedPageSetupPayload::class.java) }.getOrNull()
+        }
+    }
 
     DisposableEffect(lifecycleOwner, notesViewModel) {
         val observer = LifecycleEventObserver { _, event ->
@@ -190,39 +205,85 @@ fun CashmemoAppRoot(
                     snackbarHostState.currentSnackbarData?.dismiss()
                     snackbarHostState.showSnackbar(event.message, duration = SnackbarDuration.Short)
                 }
-                is UiEvent.TriggerPrint -> CashmemoPrintHelper.printCashMemo(context, event.memo, event.settings)
-                is UiEvent.ShareMemoImages -> {
-                    runCatching {
-                        val files = withContext(Dispatchers.Default) {
-                            BillDocumentRenderer.renderJpegFiles(context, event.memo, event.settings)
-                        }
-                        val prefix = if (event.memo.isOrder) "OrderMemo" else "CashMemo"
-                        ShareExportHelper.shareImageFiles(
-                            context = context,
-                            files = files,
-                            subject = "${prefix}_${event.memo.memoNumber}"
+                is UiEvent.TriggerPrint -> {
+                    if (shouldPromptPageSetup(event.memo, event.settings)) {
+                        val effective = BillPagination.effectivePerPage(
+                            event.settings.billExportLayout,
+                            event.settings.itemsPerPage
                         )
-                    }.onFailure { err ->
-                        if (err is CancellationException) throw err
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar("JPEG export failed: ${err.localizedMessage}", duration = SnackbarDuration.Short)
+                        pendingPageSetupJson = exportGson.toJson(
+                            SavedPageSetupPayload(
+                                actionName = PageSetupExportAction.PRINT.name,
+                                memoJson = exportGson.toJson(event.memo),
+                                settingsJson = exportGson.toJson(event.settings),
+                                chosenPerPage = effective,
+                                rememberAsDefault = false
+                            )
+                        )
+                    } else {
+                        scope.launch {
+                            performMemoExport(
+                                context = context,
+                                snackbarHostState = snackbarHostState,
+                                action = PageSetupExportAction.PRINT,
+                                memo = event.memo,
+                                settings = event.settings
+                            )
+                        }
+                    }
+                }
+                is UiEvent.ShareMemoImages -> {
+                    if (shouldPromptPageSetup(event.memo, event.settings)) {
+                        val effective = BillPagination.effectivePerPage(
+                            event.settings.billExportLayout,
+                            event.settings.itemsPerPage
+                        )
+                        pendingPageSetupJson = exportGson.toJson(
+                            SavedPageSetupPayload(
+                                actionName = PageSetupExportAction.SHARE_JPEG.name,
+                                memoJson = exportGson.toJson(event.memo),
+                                settingsJson = exportGson.toJson(event.settings),
+                                chosenPerPage = effective,
+                                rememberAsDefault = false
+                            )
+                        )
+                    } else {
+                        scope.launch {
+                            performMemoExport(
+                                context = context,
+                                snackbarHostState = snackbarHostState,
+                                action = PageSetupExportAction.SHARE_JPEG,
+                                memo = event.memo,
+                                settings = event.settings
+                            )
+                        }
                     }
                 }
                 is UiEvent.ShareMemoPdf -> {
-                    runCatching {
-                        val file = withContext(Dispatchers.Default) {
-                            BillDocumentRenderer.renderPdfFile(context, event.memo, event.settings)
-                        }
-                        val prefix = if (event.memo.isOrder) "OrderMemo" else "CashMemo"
-                        ShareExportHelper.sharePdfFile(
-                            context = context,
-                            file = file,
-                            subject = "${prefix}_${event.memo.memoNumber}.pdf"
+                    if (shouldPromptPageSetup(event.memo, event.settings)) {
+                        val effective = BillPagination.effectivePerPage(
+                            event.settings.billExportLayout,
+                            event.settings.itemsPerPage
                         )
-                    }.onFailure { err ->
-                        if (err is CancellationException) throw err
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar("PDF export failed: ${err.localizedMessage}", duration = SnackbarDuration.Short)
+                        pendingPageSetupJson = exportGson.toJson(
+                            SavedPageSetupPayload(
+                                actionName = PageSetupExportAction.SHARE_PDF.name,
+                                memoJson = exportGson.toJson(event.memo),
+                                settingsJson = exportGson.toJson(event.settings),
+                                chosenPerPage = effective,
+                                rememberAsDefault = false
+                            )
+                        )
+                    } else {
+                        scope.launch {
+                            performMemoExport(
+                                context = context,
+                                snackbarHostState = snackbarHostState,
+                                action = PageSetupExportAction.SHARE_PDF,
+                                memo = event.memo,
+                                settings = event.settings
+                            )
+                        }
                     }
                 }
                 is UiEvent.ShareFile -> ShareExportHelper.shareTextFile(
@@ -303,6 +364,58 @@ fun CashmemoAppRoot(
                     pendingPlayProtectApkPath = null
                 }
             )
+        }
+
+        // Export-time Page Setup bottom sheet for multi-page bills
+        pendingPageSetup?.let { payload ->
+            val pendingAction = runCatching { PageSetupExportAction.valueOf(payload.actionName) }.getOrNull()
+            val pendingMemo = remember(payload.memoJson) {
+                runCatching { exportGson.fromJson(payload.memoJson, CashMemo::class.java) }.getOrNull()
+            }
+            val pendingSettings = remember(payload.settingsJson) {
+                runCatching { exportGson.fromJson(payload.settingsJson, BusinessSettings::class.java) }.getOrNull()
+            }
+            if (pendingAction == null || pendingMemo == null || pendingSettings == null) {
+                LaunchedEffect(payload) { pendingPageSetupJson = null }
+            } else {
+                PageSetupBottomSheet(
+                    action = pendingAction,
+                    itemCount = pendingMemo.items.size,
+                    layout = pendingSettings.billExportLayout,
+                    initialPerPage = payload.chosenPerPage,
+                    onChosenPerPageChanged = { updated ->
+                        if (updated != payload.chosenPerPage) {
+                            pendingPageSetupJson = exportGson.toJson(payload.copy(chosenPerPage = updated))
+                        }
+                    },
+                    rememberAsDefault = payload.rememberAsDefault,
+                    onRememberAsDefaultChanged = { updated ->
+                        if (updated != payload.rememberAsDefault) {
+                            pendingPageSetupJson = exportGson.toJson(payload.copy(rememberAsDefault = updated))
+                        }
+                    },
+                    onConfirm = { chosenPerPage, rememberAsDefault ->
+                        pendingPageSetupJson = null
+                        val clamped = BillPagination.clamp(chosenPerPage)
+                        if (rememberAsDefault) {
+                            viewModel.setItemsPerPage(clamped)
+                        }
+                        val effectiveSettings = pendingSettings.copy(itemsPerPage = clamped)
+                        scope.launch {
+                            performMemoExport(
+                                context = context,
+                                snackbarHostState = snackbarHostState,
+                                action = pendingAction,
+                                memo = pendingMemo,
+                                settings = effectiveSettings
+                            )
+                        }
+                    },
+                    onCancel = {
+                        pendingPageSetupJson = null
+                    }
+                )
+            }
         }
 
         // Sync confirmation & collision dialogs
@@ -692,6 +805,58 @@ fun CashmemoAppRoot(
                     onImportJsonBackup = viewModel::importBackupJson,
                     onClose = viewModel::closeSettings,
                     modifier = contentModifier
+                )
+            }
+        }
+    }
+}
+
+private suspend fun performMemoExport(
+    context: android.content.Context,
+    snackbarHostState: SnackbarHostState,
+    action: PageSetupExportAction,
+    memo: CashMemo,
+    settings: BusinessSettings
+) {
+    when (action) {
+        PageSetupExportAction.PRINT -> CashmemoPrintHelper.printCashMemo(context, memo, settings)
+        PageSetupExportAction.SHARE_JPEG -> {
+            runCatching {
+                val files = withContext(Dispatchers.Default) {
+                    BillDocumentRenderer.renderJpegFiles(context, memo, settings)
+                }
+                val prefix = if (memo.isOrder) "OrderMemo" else "CashMemo"
+                ShareExportHelper.shareImageFiles(
+                    context = context,
+                    files = files,
+                    subject = "${prefix}_${memo.memoNumber}"
+                )
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(
+                    "JPEG export failed: ${err.localizedMessage}",
+                    duration = SnackbarDuration.Short
+                )
+            }
+        }
+        PageSetupExportAction.SHARE_PDF -> {
+            runCatching {
+                val file = withContext(Dispatchers.Default) {
+                    BillDocumentRenderer.renderPdfFile(context, memo, settings)
+                }
+                val prefix = if (memo.isOrder) "OrderMemo" else "CashMemo"
+                ShareExportHelper.sharePdfFile(
+                    context = context,
+                    file = file,
+                    subject = "${prefix}_${memo.memoNumber}.pdf"
+                )
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(
+                    "PDF export failed: ${err.localizedMessage}",
+                    duration = SnackbarDuration.Short
                 )
             }
         }

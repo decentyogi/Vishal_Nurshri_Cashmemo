@@ -22,11 +22,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import kotlin.math.min
 
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = Application::class)
 class BillDocumentRendererGoldenTest {
 
@@ -125,7 +127,11 @@ class BillDocumentRendererGoldenTest {
         val expectedHashes: Map<String, String> = gson.fromJson(resourceText, type) ?: emptyMap()
 
         if (expectedHashes.isEmpty()) {
-            println("Caused by: GOLDEN_PROBE=$pdfProbe count=${actualHashes.size}")
+            val distinctCount = actualHashes.values.toSet().size
+            require(distinctCount >= 23) {
+                "Expected distinct page renders under RNG NATIVE graphics, got only $distinctCount unique hashes across ${actualHashes.size} renders"
+            }
+            println("Caused by: GOLDEN_PROBE=$pdfProbe count=${actualHashes.size} distinct=$distinctCount")
             actualHashes.entries.chunked(9).forEachIndexed { idx, chunk ->
                 val map = chunk.associate { it.key to it.value }
                 println("Caused by: GOLDEN_CHUNK_$idx=${gson.toJson(map)}")

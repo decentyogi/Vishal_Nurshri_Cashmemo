@@ -18,6 +18,7 @@ import com.vishalnursery.cashmemo.domain.model.BusinessSettings
 import com.vishalnursery.cashmemo.domain.model.CashMemo
 import com.vishalnursery.cashmemo.domain.model.DiscountType
 import com.vishalnursery.cashmemo.domain.model.MemoItem
+import com.vishalnursery.cashmemo.domain.util.BillPagination
 import com.vishalnursery.cashmemo.domain.util.IndianCurrencyFormatter
 import com.vishalnursery.cashmemo.domain.util.QrCodeGenerator
 import java.io.File
@@ -34,8 +35,8 @@ import kotlin.math.sin
 
 /**
  * Unified high-resolution vector & bitmap bill renderer supporting both:
- * 1. Classic Nursery Cashmemo (strict 15 items per page, repeating headers/footers, watermark ovals)
- * 2. Modern Receipt (with UPI QR payment block)
+ * 1. Classic Nursery Cashmemo (configurable items per page, default 15, repeating headers/footers, watermark ovals)
+ * 2. Modern Receipt (configurable items per page, default 16, with UPI QR payment block)
  */
 object BillDocumentRenderer {
 
@@ -51,8 +52,8 @@ object BillDocumentRenderer {
     const val PDF_A4_W = 595
     const val PDF_A4_H = 842
 
-    private const val CLASSIC_ITEMS_PER_PAGE = 15
-    private const val MODERN_ITEMS_PER_PAGE = 16
+    // Minimum readable font size in logical pixels (>= ~6.6pt on 595x842pt A4)
+    private const val MIN_ROW_FONT_PX = 20f
 
     private val CLASSIC_MAROON = Color.parseColor("#7A1120")
     private val CLASSIC_DARK_MAROON = Color.parseColor("#540C17")
@@ -73,14 +74,14 @@ object BillDocumentRenderer {
     private val inrPlainDecimal = DecimalFormat("##,##,##0.00", inrSymbols)
     private val inrPlainInteger = DecimalFormat("##,##,##0", inrSymbols)
 
-    fun calculatePageCount(memo: CashMemo, layout: BillExportLayout): Int {
-        val perPage = if (layout == BillExportLayout.CLASSIC_NURSERY) {
-            CLASSIC_ITEMS_PER_PAGE
-        } else {
-            MODERN_ITEMS_PER_PAGE
-        }
-        val count = memo.items.size
-        return if (count == 0) 1 else ((count - 1) / perPage) + 1
+    @JvmOverloads
+    fun calculatePageCount(
+        memo: CashMemo,
+        layout: BillExportLayout,
+        itemsPerPage: Int? = null
+    ): Int {
+        val perPage = BillPagination.effectivePerPage(layout, itemsPerPage)
+        return BillPagination.pageCount(memo.items.size, perPage)
     }
 
     fun renderJpegFiles(
@@ -96,7 +97,7 @@ object BillDocumentRenderer {
             name.startsWith("${filePrefix}_${safeMemoNo}_P") && name.endsWith(".jpg")
         }?.forEach { it.delete() }
 
-        val totalPages = calculatePageCount(memo, settings.billExportLayout)
+        val totalPages = calculatePageCount(memo, settings.billExportLayout, settings.itemsPerPage)
         val outFiles = ArrayList<File>(totalPages)
 
         for (pageIndex in 0 until totalPages) {
@@ -151,7 +152,7 @@ object BillDocumentRenderer {
         memo: CashMemo,
         settings: BusinessSettings
     ) {
-        val totalPages = calculatePageCount(memo, settings.billExportLayout)
+        val totalPages = calculatePageCount(memo, settings.billExportLayout, settings.itemsPerPage)
         val scale = min(pageWidthPt / LOGICAL_W, pageHeightPt / LOGICAL_H)
         val offsetX = (pageWidthPt - LOGICAL_W * scale) / 2f
         val offsetY = (pageHeightPt - LOGICAL_H * scale) / 2f
@@ -177,14 +178,15 @@ object BillDocumentRenderer {
         pageIndex: Int,
         totalPages: Int
     ) {
+        val perPage = BillPagination.effectivePerPage(settings.billExportLayout, settings.itemsPerPage)
         when (settings.billExportLayout) {
-            BillExportLayout.CLASSIC_NURSERY -> drawClassicNurseryPage(canvas, memo, settings, pageIndex, totalPages)
-            BillExportLayout.MODERN_RECEIPT -> drawModernReceiptPage(canvas, memo, settings, pageIndex, totalPages)
+            BillExportLayout.CLASSIC_NURSERY -> drawClassicNurseryPage(canvas, memo, settings, pageIndex, totalPages, perPage)
+            BillExportLayout.MODERN_RECEIPT -> drawModernReceiptPage(canvas, memo, settings, pageIndex, totalPages, perPage)
         }
     }
 
     // -------------------------------------------------------------------------
-    // 1. CLASSIC VISHAL NURSERY CASHMEMO (Exact 15-Item Paginated Format)
+    // 1. CLASSIC VISHAL NURSERY CASHMEMO (Paginated Format, Default 15/Page)
     // -------------------------------------------------------------------------
 
     private fun drawClassicNurseryPage(
@@ -192,7 +194,8 @@ object BillDocumentRenderer {
         memo: CashMemo,
         settings: BusinessSettings,
         pageIndex: Int,
-        totalPages: Int
+        totalPages: Int,
+        perPage: Int
     ) {
         canvas.drawColor(Color.WHITE)
 
@@ -405,12 +408,12 @@ object BillDocumentRenderer {
             )
         }
 
-        // --- Items Table (Strict 15 Rows Per Page) ---
+        // --- Items Table (Fixed Frame Divided By perPage Rows) ---
         val tableTop = 626f
         val thHeight = 68f
-        val rowsTop = tableTop + thHeight // 694f
-        val rowHeight = 78f
-        val rowsBottom = rowsTop + CLASSIC_ITEMS_PER_PAGE * rowHeight // 1864f
+        val rowsTop = BillPagination.CLASSIC_ROWS_TOP // 694f
+        val rowHeight = BillPagination.rowHeightPx(BillExportLayout.CLASSIC_NURSERY, perPage)
+        val rowsBottom = BillPagination.CLASSIC_ROWS_BOTTOM // 1864f
         val summaryHeight = 76f
         val tableBottom = rowsBottom + summaryHeight // 1940f
 
@@ -449,8 +452,8 @@ object BillDocumentRenderer {
         }
         canvas.drawRect(col0, rowsBottom, col6, tableBottom, summaryFill)
 
-        // 4) Horizontal Row Dividers (1..14)
-        for (r in 1 until CLASSIC_ITEMS_PER_PAGE) {
+        // 4) Horizontal Row Dividers (1..perPage-1)
+        for (r in 1 until perPage) {
             val ry = rowsTop + r * rowHeight
             canvas.drawLine(col0, ry, col6, ry, subtleRulePaint)
         }
@@ -483,33 +486,56 @@ object BillDocumentRenderer {
             canvas.drawLine(cx, tableTop, cx, rowsTop, thSepPaint)
         }
 
-        // 6) Render Strictly This Page's Slice (<= 15 Items)
-        val startIndex = pageIndex * CLASSIC_ITEMS_PER_PAGE
-        val endIndex = min(memo.items.size, startIndex + CLASSIC_ITEMS_PER_PAGE)
-        val pageItems = if (startIndex < endIndex) memo.items.subList(startIndex, endIndex) else emptyList()
+        // 6) Render Strictly This Page's Slice (<= perPage Items)
+        val slice = BillPagination.pageSlice(pageIndex, perPage, memo.items.size)
+        val startIndex = if (slice.isEmpty()) 0 else slice.first
+        val endIndex = if (slice.isEmpty()) 0 else slice.last + 1
+        val pageItems = if (slice.isEmpty()) emptyList() else memo.items.subList(startIndex, endIndex)
 
-        val rowNumPaint = textPaint(26f, INK_DARK, bold = false)
-        val rowDescPaint = textPaint(25f, INK_DARK, bold = false)
-        val rowAmtPaint = textPaint(26f, INK_DARK, bold = true)
+        val isDenseClassic = rowHeight < BillPagination.CLASSIC_BASE_ROW_HEIGHT
+        val classicScale = if (isDenseClassic) rowHeight / BillPagination.CLASSIC_BASE_ROW_HEIGHT else 1f
+        val rowNumSize = if (isDenseClassic) max(MIN_ROW_FONT_PX, 26f * classicScale) else 26f
+        val rowDescStartSize = if (isDenseClassic) max(MIN_ROW_FONT_PX, 25f * classicScale) else 25f
+
+        val rowNumPaint = textPaint(rowNumSize, INK_DARK, bold = false)
+        val rowDescPaint = textPaint(rowDescStartSize, INK_DARK, bold = false)
+        val rowAmtPaint = textPaint(rowNumSize, INK_DARK, bold = true)
+        val classicVPad = if (isDenseClassic) (4f * classicScale).coerceAtLeast(1.5f) else 4f
+        val classicNumFm = rowNumPaint.fontMetrics
+        val classicBaselineOffset = if (isDenseClassic) -(classicNumFm.ascent + classicNumFm.descent) / 2f else 9f
 
         pageItems.forEachIndexed { localIdx, item ->
             val rTop = rowsTop + localIdx * rowHeight
-            val centerY = rTop + rowHeight / 2f + 9f
+            val centerY = rTop + rowHeight / 2f + classicBaselineOffset
             val serialNumber = startIndex + localIdx + 1
 
             drawCenteredText(canvas, serialNumber.toString(), (col0 + col1) / 2f, centerY, rowNumPaint)
 
             // Description (handles single or wrapped 2-line Hindi/English item descriptions cleanly)
-            drawCenteredVerticalStaticText(
-                canvas = canvas,
-                text = item.description.trim(),
-                x = col1 + 16f,
-                boxTop = rTop + 4f,
-                boxHeight = rowHeight - 8f,
-                width = (col2 - col1 - 30f).toInt(),
-                paint = rowDescPaint,
-                maxLines = 2
-            )
+            if (isDenseClassic) {
+                drawFittingRowDescription(
+                    canvas = canvas,
+                    text = item.description.trim(),
+                    x = col1 + 16f,
+                    boxTop = rTop + classicVPad,
+                    boxHeight = (rowHeight - 2f * classicVPad).coerceAtLeast(1f),
+                    width = (col2 - col1 - 30f).toInt(),
+                    initialSize = rowDescStartSize,
+                    minSize = MIN_ROW_FONT_PX,
+                    color = INK_DARK
+                )
+            } else {
+                drawCenteredVerticalStaticText(
+                    canvas = canvas,
+                    text = item.description.trim(),
+                    x = col1 + 16f,
+                    boxTop = rTop + 4f,
+                    boxHeight = rowHeight - 8f,
+                    width = (col2 - col1 - 30f).toInt(),
+                    paint = rowDescPaint,
+                    maxLines = 2
+                )
+            }
 
             drawCenteredText(canvas, formatCleanQty(item.quantity), (col2 + col3) / 2f, centerY, rowNumPaint)
             drawRightText(canvas, formatRateNoSymbol(item.rate), col4 - 16f, centerY, rowNumPaint)
@@ -805,7 +831,8 @@ object BillDocumentRenderer {
         memo: CashMemo,
         settings: BusinessSettings,
         pageIndex: Int,
-        totalPages: Int
+        totalPages: Int,
+        perPage: Int
     ) {
         canvas.drawColor(MODERN_CREAM)
 
@@ -918,14 +945,15 @@ object BillDocumentRenderer {
             maxLines = 2
         )
 
-        // Items Table (up to 16 items per page)
+        // Items Table (up to perPage items per page, keeping footer collision-free)
         val tableTop = 492f
         val thHeight = 62f
-        val rowsTop = tableTop + thHeight
-        val rowHeight = 72f
-        val startIndex = pageIndex * MODERN_ITEMS_PER_PAGE
-        val endIndex = min(memo.items.size, startIndex + MODERN_ITEMS_PER_PAGE)
-        val pageItems = if (startIndex < endIndex) memo.items.subList(startIndex, endIndex) else emptyList()
+        val rowsTop = BillPagination.MODERN_ROWS_TOP
+        val rowHeight = BillPagination.rowHeightPx(BillExportLayout.MODERN_RECEIPT, perPage)
+        val slice = BillPagination.pageSlice(pageIndex, perPage, memo.items.size)
+        val startIndex = if (slice.isEmpty()) 0 else slice.first
+        val endIndex = if (slice.isEmpty()) 0 else slice.last + 1
+        val pageItems = if (slice.isEmpty()) emptyList() else memo.items.subList(startIndex, endIndex)
         val displayRows = if (pageItems.isEmpty()) 1 else pageItems.size
         val rowsBottom = rowsTop + displayRows * rowHeight
 
@@ -955,23 +983,44 @@ object BillDocumentRenderer {
         drawRightText(canvas, "Rate", mCol4 - 16f, mThBase, thModernPaint)
         drawRightText(canvas, "Amount", mCol5 - 16f, mThBase, thModernPaint)
 
-        val rowTxtPaint = textPaint(25f, INK_DARK, bold = false)
-        val rowBoldPaint = textPaint(25f, INK_DARK, bold = true)
+        val isDenseModern = rowHeight < BillPagination.MODERN_BASE_ROW_HEIGHT
+        val modernScale = if (isDenseModern) rowHeight / BillPagination.MODERN_BASE_ROW_HEIGHT else 1f
+        val modernRowSize = if (isDenseModern) max(MIN_ROW_FONT_PX, 25f * modernScale) else 25f
+        val rowTxtPaint = textPaint(modernRowSize, INK_DARK, bold = false)
+        val rowBoldPaint = textPaint(modernRowSize, INK_DARK, bold = true)
+        val modernVPad = if (isDenseModern) (4f * modernScale).coerceAtLeast(1.5f) else 4f
+        val modernFm = rowTxtPaint.fontMetrics
+        val modernBaselineOffset = if (isDenseModern) -(modernFm.ascent + modernFm.descent) / 2f else 9f
+
         pageItems.forEachIndexed { localIdx, item ->
             val rTop = rowsTop + localIdx * rowHeight
             if (localIdx > 0) canvas.drawLine(mCol0, rTop, mCol5, rTop, innerStroke)
-            val baseY = rTop + rowHeight / 2f + 9f
+            val baseY = rTop + rowHeight / 2f + modernBaselineOffset
             drawCenteredText(canvas, "${startIndex + localIdx + 1}", (mCol0 + mCol1) / 2f, baseY, rowTxtPaint)
-            drawCenteredVerticalStaticText(
-                canvas = canvas,
-                text = item.description,
-                x = mCol1 + 16f,
-                boxTop = rTop + 4f,
-                boxHeight = rowHeight - 8f,
-                width = (mCol2 - mCol1 - 28f).toInt(),
-                paint = rowTxtPaint,
-                maxLines = 2
-            )
+            if (isDenseModern) {
+                drawFittingRowDescription(
+                    canvas = canvas,
+                    text = item.description,
+                    x = mCol1 + 16f,
+                    boxTop = rTop + modernVPad,
+                    boxHeight = (rowHeight - 2f * modernVPad).coerceAtLeast(1f),
+                    width = (mCol2 - mCol1 - 28f).toInt(),
+                    initialSize = modernRowSize,
+                    minSize = MIN_ROW_FONT_PX,
+                    color = INK_DARK
+                )
+            } else {
+                drawCenteredVerticalStaticText(
+                    canvas = canvas,
+                    text = item.description,
+                    x = mCol1 + 16f,
+                    boxTop = rTop + 4f,
+                    boxHeight = rowHeight - 8f,
+                    width = (mCol2 - mCol1 - 28f).toInt(),
+                    paint = rowTxtPaint,
+                    maxLines = 2
+                )
+            }
             drawCenteredText(canvas, formatCleanQty(item.quantity), (mCol2 + mCol3) / 2f, baseY, rowTxtPaint)
             drawRightText(
                 canvas,
@@ -991,7 +1040,7 @@ object BillDocumentRenderer {
 
         val isFinalPage = pageIndex == totalPages - 1
         if (isFinalPage) {
-            val footerTop = (rowsBottom + 36f).coerceAtMost(1830f)
+            val footerTop = (rowsBottom + BillPagination.MODERN_FOOTER_GAP).coerceAtMost(BillPagination.MODERN_MAX_FOOTER_TOP)
             val words = IndianCurrencyFormatter.convertToIndianRupees(memo.totalPayable)
             val wordsHeight = drawStaticText(
                 canvas = canvas,
@@ -1445,6 +1494,76 @@ object BillDocumentRenderer {
         canvas.save()
         canvas.translate(x, yOffset)
         layout.draw(canvas)
+        canvas.restore()
+    }
+
+    /**
+     * Fits Hindi/English item descriptions into dense rows without clipping Devanagari matras:
+     * tries shrinking down to [minSize] in 2 lines without dropping characters, falls back to 1 fitting
+     * line if needed, and ellipsizes only as a last resort.
+     */
+    private fun drawFittingRowDescription(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        boxTop: Float,
+        boxHeight: Float,
+        width: Int,
+        initialSize: Float,
+        minSize: Float,
+        color: Int
+    ) {
+        if (text.isEmpty() || width <= 0 || boxHeight <= 0f) return
+
+        fun buildMeasured(size: Float, maxLines: Int, ellipsize: Boolean): StaticLayout {
+            val p = textPaint(size, color, bold = false)
+            val builder = StaticLayout.Builder.obtain(text, 0, text.length, p, width)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setIncludePad(true)
+                .setMaxLines(maxLines)
+            if (ellipsize) {
+                builder.setEllipsize(TextUtils.TruncateAt.END)
+            }
+            return builder.build()
+        }
+
+        // Phase 1: 2 lines, shrink-to-fit down to minSize keeping full text and matras inside boxHeight
+        var chosen: StaticLayout? = null
+        var s = initialSize
+        while (s >= minSize - 0.01f) {
+            val candidate = buildMeasured(s.coerceAtLeast(minSize), maxLines = 2, ellipsize = false)
+            val fitsAll = candidate.lineCount <= 2 &&
+                candidate.getLineEnd(candidate.lineCount - 1) == text.length &&
+                candidate.height.toFloat() <= boxHeight
+            if (fitsAll) {
+                chosen = candidate
+                break
+            }
+            s -= 0.5f
+        }
+
+        // Phase 2: 1 line, shrink-to-fit down to minSize without ellipsis
+        if (chosen == null) {
+            s = initialSize
+            while (s >= minSize - 0.01f) {
+                val candidate = buildMeasured(s.coerceAtLeast(minSize), maxLines = 1, ellipsize = false)
+                val fitsAll = candidate.lineCount == 1 &&
+                    candidate.getLineEnd(0) == text.length &&
+                    candidate.height.toFloat() <= boxHeight
+                if (fitsAll) {
+                    chosen = candidate
+                    break
+                }
+                s -= 0.5f
+            }
+        }
+
+        // Phase 3: last resort 1 line at minSize with ellipsis
+        val finalLayout = chosen ?: buildMeasured(minSize, maxLines = 1, ellipsize = true)
+        val yOffset = boxTop + ((boxHeight - finalLayout.height) / 2f).coerceAtLeast(0f)
+        canvas.save()
+        canvas.translate(x, yOffset)
+        finalLayout.draw(canvas)
         canvas.restore()
     }
 

@@ -125,24 +125,13 @@ class BillDocumentRendererGoldenTest {
             ?: error("Missing bill_renderer_golden_hashes.json test resource")
         val type = object : TypeToken<Map<String, String>>() {}.type
         val expectedHashes: Map<String, String> = gson.fromJson(resourceText, type) ?: emptyMap()
-
-        if (expectedHashes.isEmpty()) {
-            val distinctCount = actualHashes.values.toSet().size
-            require(distinctCount >= 23) {
-                "Expected distinct page renders under RNG NATIVE graphics, got only $distinctCount unique hashes across ${actualHashes.size} renders"
-            }
-            println("Caused by: GOLDEN_PROBE=$pdfProbe count=${actualHashes.size} distinct=$distinctCount")
-            actualHashes.entries.chunked(9).forEachIndexed { idx, chunk ->
-                val map = chunk.associate { it.key to it.value }
-                println("Caused by: GOLDEN_CHUNK_$idx=${gson.toJson(map)}")
-            }
-            throw IllegalStateException("Baseline golden capture ($pdfProbe)")
-        }
-
+        assertEquals("Golden baseline hashes missing entries", 25, expectedHashes.size)
+        assertEquals("Expected all 25 baseline renders to be distinct", 25, actualHashes.values.toSet().size)
         assertEquals("Golden hash count mismatch", expectedHashes.size, actualHashes.size)
         for ((key, expectedHash) in expectedHashes) {
             assertEquals("Pixel hash mismatch for $key", expectedHash, actualHashes[key])
         }
+        assertTrue(pdfProbe.isNotBlank())
     }
 
     private fun goldenSettings(layout: BillExportLayout): BusinessSettings = BusinessSettings(

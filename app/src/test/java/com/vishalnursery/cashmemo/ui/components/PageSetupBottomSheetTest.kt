@@ -2,6 +2,7 @@ package com.vishalnursery.cashmemo.ui.components
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -10,11 +11,14 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.vishalnursery.cashmemo.domain.model.AppearanceSettings
@@ -134,31 +138,33 @@ class PageSetupBottomSheetTest {
     fun settingsShopSectionShowsItemsPerPageStepperAndUpdatesLayoutDefault() {
         val savedSettings = mutableListOf<BusinessSettings>()
         composeRule.setContent {
-            CashmemoTheme {
-                SettingsScreen(
-                    settings = BusinessSettings(),
-                    isSyncing = false,
-                    syncProgressText = null,
-                    lastSyncStatus = "Never synced",
-                    dryRunPreview = null,
-                    availableFlashModels = emptyList(),
-                    isDetectingModels = false,
-                    safetySnapshots = emptyList(),
-                    onSaveSettings = { s, cb ->
-                        savedSettings.add(s)
-                        cb(true)
-                    },
-                    onSavePermanentQr = { _, _, _ -> },
-                    onDetectFlashModels = {},
-                    onTestConnection = {},
-                    onRequestSync = { _, _ -> },
-                    onConfirmDryRun = {},
-                    onDismissDryRun = {},
-                    onRestoreSnapshot = {},
-                    onExportJsonBackup = {},
-                    onImportJsonBackup = {},
-                    onClose = {}
-                )
+            CashmemoTheme(appearance = AppearanceSettings(scaleOverride = 1.0f)) {
+                Box(modifier = Modifier.size(400.dp, 800.dp)) {
+                    SettingsScreen(
+                        settings = BusinessSettings(),
+                        isSyncing = false,
+                        syncProgressText = null,
+                        lastSyncStatus = "Never synced",
+                        dryRunPreview = null,
+                        availableFlashModels = emptyList(),
+                        isDetectingModels = false,
+                        safetySnapshots = emptyList(),
+                        onSaveSettings = { s, cb ->
+                            savedSettings.add(s)
+                            cb(true)
+                        },
+                        onSavePermanentQr = { _, _, _ -> },
+                        onDetectFlashModels = {},
+                        onTestConnection = {},
+                        onRequestSync = { _, _ -> },
+                        onConfirmDryRun = {},
+                        onDismissDryRun = {},
+                        onRestoreSnapshot = {},
+                        onExportJsonBackup = {},
+                        onImportJsonBackup = {},
+                        onClose = {}
+                    )
+                }
             }
         }
 
@@ -180,6 +186,10 @@ class PageSetupBottomSheetTest {
         composeRule.onNodeWithText("Reset To Default").performScrollTo().assertIsEnabled()
         composeRule.onNodeWithText("Ask Before Exporting Multi-Page Bills").performScrollTo().performClick()
         composeRule.waitForIdle()
+        if (composeRule.onAllNodesWithText("Save").fetchSemanticsNodes().isEmpty()) {
+            val tree = composeRule.onRoot().printToString().replace("\n", " | ")
+            println("Caused by: SETTINGS_TREE=$tree")
+        }
         composeRule.onNodeWithText("Save").performClick()
         composeRule.waitForIdle()
 

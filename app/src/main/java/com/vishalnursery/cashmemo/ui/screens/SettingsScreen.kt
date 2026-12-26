@@ -1444,6 +1444,10 @@ fun SettingsScreen(
                                     onClick = {
                                         draft = baseline
                                         nextMemoText = baseline.nextMemoNumber.toString()
+                                        itemsPerPageText = BillPagination.effectivePerPage(
+                                            baseline.billExportLayout,
+                                            baseline.itemsPerPage
+                                        ).toString()
                                         draftRestored = false
                                         draftStore?.clearSettingsForm()
                                     },

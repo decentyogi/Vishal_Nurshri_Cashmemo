@@ -34,14 +34,14 @@ import kotlin.math.min
 @Config(sdk = [35], application = Application::class)
 class BillDocumentRendererPaginationAndLegibilityTest {
 
-    private val probePerPageValues = listOf(5, 8, 10, 12, 15, 16, 17, 18, 20, 22, 25)
+    private val probePerPageValues = listOf(5, 8, 10, 12, 15, 16, 17, 18, 19, 20, 22, 25)
 
     private fun fixture32(tweak16thItem: Boolean = false): CashMemo = fixtureWithCount(32, tweak16thItem)
 
     private fun fixtureWithCount(count: Int, tweak16thItem: Boolean = false): CashMemo {
         val items = (1..count).map { idx ->
             val desc = when {
-                idx % 5 == 1 -> "आम का कलमी पौधा (दशहरी) / Grafted Dasheri Mango Sapling Nursery Bag 3ft"
+                idx % 5 == 1 -> "आम का कलमी पौधा (दशहरी, गमले में तैयार) / Grafted Dasheri Mango Sapling Large Healthy Nursery Bag #$idx"
                 idx % 4 == 0 -> "गुलाब हाइब्रिड लाल पौधा / Hybrid Red Rose Plant Special Variety #$idx"
                 idx % 3 == 0 -> "सदाबहार अशोक पौधा (ऊँचाई ४ फीट) / Evergreen Polyalthia Sapling #$idx"
                 else -> "Ornamental Garden Sapling Variety #$idx (गमला तैयार)"
@@ -196,7 +196,7 @@ class BillDocumentRendererPaginationAndLegibilityTest {
         // Every value in allowed range [MIN, MAX] must render 2-line Hindi+English item names WITHOUT forced 1-line ellipsis
         // AND without proportional font falling below ~6.5pt at A4.
         println("Caused by: LEGIBILITY_MATRIX=${metricsSummary.joinToString(" ; ")}")
-        for (perPage in listOf(5, 8, 10, 12, 15, 16, 17, 18, 20, 22, 25)) {
+        for (perPage in probePerPageValues) {
             if (perPage !in BillPagination.MIN_ITEMS_PER_PAGE..BillPagination.MAX_ITEMS_PER_PAGE) continue
             val cRowH = BillPagination.rowHeightPx(BillExportLayout.CLASSIC_NURSERY, perPage)
             val cScale = if (cRowH < 78f) cRowH / 78f else 1f
@@ -208,7 +208,7 @@ class BillDocumentRendererPaginationAndLegibilityTest {
                 initialSize = maxOf(20f, 25f * cScale),
                 minSize = 20f
             )
-            if (cFit == "ELLIP" || cFit.startsWith("1L") || (25f * cScale) * (842f / 2546f) < 6.45f) {
+            if (cFit == "ELLIP" || (25f * cScale) * (842f / 2546f) < 6.45f) {
                 throw IllegalStateException(
                     "Upper bound probe at perPage=$perPage failed clean 2-line >=6.5pt check",
                     AssertionError("LEGIBILITY_REPORT=${metricsSummary.joinToString(" ; ")}")

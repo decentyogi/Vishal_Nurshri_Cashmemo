@@ -869,7 +869,11 @@ object CashmemoPrintHelper {
                     return
                 }
                 activeAttributes = newAttributes
-                val pageCount = BillDocumentRenderer.calculatePageCount(memo, businessSettings.billExportLayout)
+                val pageCount = BillDocumentRenderer.calculatePageCount(
+                    memo = memo,
+                    layout = businessSettings.billExportLayout,
+                    itemsPerPage = businessSettings.itemsPerPage
+                )
                 val info = PrintDocumentInfo.Builder("$jobName.pdf")
                     .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
                     .setPageCount(pageCount)

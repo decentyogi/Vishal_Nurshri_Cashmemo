@@ -13,6 +13,7 @@ import com.vishalnursery.cashmemo.domain.model.RateNameStyle
 import com.vishalnursery.cashmemo.domain.model.ScanEngine
 import com.vishalnursery.cashmemo.domain.model.TranslationMode
 import com.vishalnursery.cashmemo.domain.model.normalized
+import com.vishalnursery.cashmemo.domain.util.BillPagination
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -47,6 +48,8 @@ class SettingsDataStore(private val context: Context) {
         val GEMINI_MODEL = stringPreferencesKey("gemini_model")
         val TRANSLATION_MODE = stringPreferencesKey("translation_mode")
         val BILL_EXPORT_LAYOUT = stringPreferencesKey("bill_export_layout")
+        val ITEMS_PER_PAGE = intPreferencesKey("items_per_page")
+        val ASK_ITEMS_PER_PAGE_ON_EXPORT = booleanPreferencesKey("ask_items_per_page_on_export")
         val SCAN_ENGINE = stringPreferencesKey("scan_engine")
         val RATE_NAME_STYLE = stringPreferencesKey("rate_name_style")
         val LAST_SYNC_STATUS = stringPreferencesKey("last_sync_status")
@@ -81,6 +84,8 @@ class SettingsDataStore(private val context: Context) {
             geminiModel = prefs[Keys.GEMINI_MODEL]?.takeIf { it.isNotBlank() } ?: defaults.geminiModel,
             translationMode = TranslationMode.fromWire(prefs[Keys.TRANSLATION_MODE]),
             billExportLayout = BillExportLayout.fromWire(prefs[Keys.BILL_EXPORT_LAYOUT]),
+            itemsPerPage = prefs[Keys.ITEMS_PER_PAGE]?.let { BillPagination.clamp(it) },
+            askItemsPerPageOnExport = prefs[Keys.ASK_ITEMS_PER_PAGE_ON_EXPORT] ?: defaults.askItemsPerPageOnExport,
             scanEngine = ScanEngine.fromWire(prefs[Keys.SCAN_ENGINE]),
             rateNameStyle = RateNameStyle.fromWire(prefs[Keys.RATE_NAME_STYLE])
         )
@@ -126,6 +131,12 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.GEMINI_MODEL] = normalized.geminiModel
             prefs[Keys.TRANSLATION_MODE] = normalized.translationMode.wireValue
             prefs[Keys.BILL_EXPORT_LAYOUT] = normalized.billExportLayout.wireValue
+            if (normalized.itemsPerPage != null) {
+                prefs[Keys.ITEMS_PER_PAGE] = normalized.itemsPerPage
+            } else {
+                prefs.remove(Keys.ITEMS_PER_PAGE)
+            }
+            prefs[Keys.ASK_ITEMS_PER_PAGE_ON_EXPORT] = normalized.askItemsPerPageOnExport
             prefs[Keys.SCAN_ENGINE] = normalized.scanEngine.wireValue
             prefs[Keys.RATE_NAME_STYLE] = normalized.rateNameStyle.wireValue
         }

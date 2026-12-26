@@ -1371,6 +1371,15 @@ class CashmemoViewModel(
         }
     }
 
+    fun setItemsPerPage(itemsPerPage: Int?) {
+        val current = _uiState.value.settings
+        val sanitized = itemsPerPage?.let { com.vishalnursery.cashmemo.domain.util.BillPagination.clamp(it) }
+        if (current.itemsPerPage == sanitized) return
+        viewModelScope.launch {
+            repository.saveSettings(current.copy(itemsPerPage = sanitized))
+        }
+    }
+
     fun saveCurrentMemo(printAfterSave: Boolean = false) {
         performEditorAction(
             action = if (printAfterSave) PendingEditorAction.SAVE_AND_PRINT else PendingEditorAction.SAVE_ONLY

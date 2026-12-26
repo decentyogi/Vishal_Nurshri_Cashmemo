@@ -21,7 +21,9 @@ data class SettingsDto(
     @SerializedName("upiVpa") val upiVpa: String = "",
     @SerializedName("upiDefaultNote") val upiDefaultNote: String = "",
     @SerializedName("signerName") val signerName: String = "VISHAL NURSERY",
-    @SerializedName("termsNote") val termsNote: String = "Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks"
+    @SerializedName("termsNote") val termsNote: String = "Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks",
+    @SerializedName("itemsPerPage") val itemsPerPage: Int? = null,
+    @SerializedName("askItemsPerPageOnExport") val askItemsPerPageOnExport: Boolean? = null
 )
 
 data class MemoItemDto(

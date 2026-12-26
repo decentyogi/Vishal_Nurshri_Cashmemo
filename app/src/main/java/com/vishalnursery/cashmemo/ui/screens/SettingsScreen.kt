@@ -121,6 +121,7 @@ import com.vishalnursery.cashmemo.domain.model.RateNameStyle
 import com.vishalnursery.cashmemo.domain.model.ScanEngine
 import com.vishalnursery.cashmemo.domain.model.TranslationMode
 import com.vishalnursery.cashmemo.domain.model.normalized
+import com.vishalnursery.cashmemo.domain.util.BillPagination
 import com.vishalnursery.cashmemo.domain.sync.ConflictBillInfo
 import com.vishalnursery.cashmemo.domain.sync.FirstTimeMode
 import com.vishalnursery.cashmemo.ui.components.AppearanceSettingsSection
@@ -130,7 +131,9 @@ import com.vishalnursery.cashmemo.ui.components.DraftRestoredChip
 import com.vishalnursery.cashmemo.ui.components.DuplicateNumberBottomSheet
 import com.vishalnursery.cashmemo.ui.components.FirstTimeSyncSetupBottomSheet
 import com.vishalnursery.cashmemo.ui.components.FontPickerDialog
+import com.vishalnursery.cashmemo.ui.components.ItemsPerPageStepper
 import com.vishalnursery.cashmemo.ui.components.LocalBottomOverlayInset
+import com.vishalnursery.cashmemo.ui.components.commitPerPageInput
 import com.vishalnursery.cashmemo.ui.components.ScaleSafeSplitRow
 import com.vishalnursery.cashmemo.ui.components.SettingsSection
 import com.vishalnursery.cashmemo.ui.components.SettingsSwitchRow
@@ -235,6 +238,18 @@ fun SettingsScreen(
     var nextMemoText by rememberSaveable {
         mutableStateOf(initialSavedFormDraft?.nextMemoText ?: baseline.nextMemoNumber.toString())
     }
+    var itemsPerPageText by rememberSaveable {
+        mutableStateOf(
+            BillPagination.effectivePerPage(draft.billExportLayout, draft.itemsPerPage).toString()
+        )
+    }
+    val effectiveItemsPerPage = BillPagination.effectivePerPage(draft.billExportLayout, draft.itemsPerPage)
+
+    LaunchedEffect(effectiveItemsPerPage) {
+        if (itemsPerPageText.toIntOrNull() != effectiveItemsPerPage) {
+            itemsPerPageText = effectiveItemsPerPage.toString()
+        }
+    }
 
     val parsedNext = nextMemoText.toIntOrNull()?.coerceAtLeast(1) ?: draft.nextMemoNumber
     val isModified = draft.normalized().copy(nextMemoNumber = parsedNext) != baseline
@@ -256,6 +271,7 @@ fun SettingsScreen(
         if (!wasModifiedBeforeUpdate) {
             draft = norm
             nextMemoText = norm.nextMemoNumber.toString()
+            itemsPerPageText = BillPagination.effectivePerPage(norm.billExportLayout, norm.itemsPerPage).toString()
         } else {
             // Keep restored/dirty edits while preserving refreshed secret keys (e.g. Gemini API key)
             draft = draft.copy(geminiApiKey = norm.geminiApiKey)
@@ -267,11 +283,22 @@ fun SettingsScreen(
 
     fun commitDraft(onDone: () -> Unit = {}) {
         if (!isGstinValid) return
-        val clean = draft.normalized().copy(nextMemoNumber = parsedNext)
+        val hasPendingPerPageText = itemsPerPageText.isNotBlank() &&
+            itemsPerPageText != effectiveItemsPerPage.toString()
+        val resolvedItemsPerPage = if (hasPendingPerPageText) {
+            commitPerPageInput(itemsPerPageText, effectiveItemsPerPage)
+        } else {
+            draft.itemsPerPage
+        }
+        val clean = draft.normalized().copy(
+            nextMemoNumber = parsedNext,
+            itemsPerPage = resolvedItemsPerPage?.let { BillPagination.clamp(it) }
+        )
         onSaveSettings(clean) { success ->
             if (success) {
                 draft = clean
                 nextMemoText = clean.nextMemoNumber.toString()
+                itemsPerPageText = BillPagination.effectivePerPage(clean.billExportLayout, clean.itemsPerPage).toString()
                 baseline = clean
                 draftRestored = false
                 draftStore?.clearSettingsForm()
@@ -356,6 +383,7 @@ fun SettingsScreen(
                             showDiscardDialog = false
                             draft = baseline
                             nextMemoText = baseline.nextMemoNumber.toString()
+                            itemsPerPageText = BillPagination.effectivePerPage(baseline.billExportLayout, baseline.itemsPerPage).toString()
                             draftRestored = false
                             draftStore?.clearSettingsForm()
                             onClose()
@@ -514,6 +542,7 @@ fun SettingsScreen(
                 onDiscard = {
                     draft = baseline
                     nextMemoText = baseline.nextMemoNumber.toString()
+                    itemsPerPageText = BillPagination.effectivePerPage(baseline.billExportLayout, baseline.itemsPerPage).toString()
                     draftRestored = false
                     draftStore?.clearSettingsForm()
                 }
@@ -621,6 +650,81 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                val layoutDefaultPerPage = BillPagination.layoutDefault(draft.billExportLayout)
+                Surface(
+                    color = NurseryColors.CreamBackground,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, NurseryColors.OutlineSoft),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ScaleSafeSplitRow(
+                            leading = {
+                                Text(
+                                    text = "Items Per Page",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = NurseryColors.DarkInk,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                )
+                            },
+                            trailing = {
+                                ItemsPerPageStepper(
+                                    value = effectiveItemsPerPage,
+                                    textValue = itemsPerPageText,
+                                    onTextValueChange = { itemsPerPageText = it },
+                                    onValueChange = { newValue ->
+                                        draft = draft.copy(itemsPerPage = BillPagination.clamp(newValue))
+                                    }
+                                )
+                            }
+                        )
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Default for this layout is $layoutDefaultPerPage",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NurseryColors.MutedInk,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .padding(vertical = 8.dp)
+                            )
+                            TextButton(
+                                onClick = {
+                                    draft = draft.copy(itemsPerPage = null)
+                                    itemsPerPageText = layoutDefaultPerPage.toString()
+                                },
+                                enabled = draft.itemsPerPage != null,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    text = "Reset To Default",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SettingsSwitchRow(
+                    title = "Ask Before Exporting Multi-Page Bills",
+                    checked = draft.askItemsPerPageOnExport,
+                    onCheckedChange = { draft = draft.copy(askItemsPerPageOnExport = it) }
+                )
             }
 
             // B.2 UPI & QR Section
@@ -1340,6 +1444,10 @@ fun SettingsScreen(
                                     onClick = {
                                         draft = baseline
                                         nextMemoText = baseline.nextMemoNumber.toString()
+                                        itemsPerPageText = BillPagination.effectivePerPage(
+                                            baseline.billExportLayout,
+                                            baseline.itemsPerPage
+                                        ).toString()
                                         draftRestored = false
                                         draftStore?.clearSettingsForm()
                                     },

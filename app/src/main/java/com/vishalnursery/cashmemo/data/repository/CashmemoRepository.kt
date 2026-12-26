@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.vishalnursery.cashmemo.data.local.CashmemoDatabase
 import com.vishalnursery.cashmemo.data.local.SettingsDataStore
@@ -21,6 +22,7 @@ import com.vishalnursery.cashmemo.domain.model.PaymentAllocation
 import com.vishalnursery.cashmemo.domain.model.PlantRate
 import com.vishalnursery.cashmemo.domain.model.round2
 import com.vishalnursery.cashmemo.domain.sync.CentralSyncHooks
+import com.vishalnursery.cashmemo.domain.util.BillPagination
 import com.vishalnursery.cashmemo.domain.util.CustomerLedgerCalculator
 import com.vishalnursery.cashmemo.domain.util.CustomerMatcher
 import com.vishalnursery.cashmemo.domain.util.CustomerPhotoCodec
@@ -910,6 +912,42 @@ internal fun parseValidatedBackupJson(gson: Gson, json: String): BackupPayloadDt
         ?: throw IllegalArgumentException("Invalid backup JSON: expected a JSON object")
     val knownKeys = listOf("settings", "bills", "customers", "rates", "payments", "notes", "todos")
     require(knownKeys.any { obj.has(it) }) { "Unrecognized backup file: missing data sections" }
+    sanitizeImportedSettingsJson(obj)
     return gson.fromJson(obj, BackupPayloadDto::class.java)
         ?: throw IllegalArgumentException("Invalid backup JSON payload")
+}
+
+private fun sanitizeImportedSettingsJson(root: JsonObject) {
+    val settingsObj = root.get("settings")?.takeIf { it.isJsonObject }?.asJsonObject ?: return
+    if (settingsObj.has("itemsPerPage")) {
+        val el = settingsObj.get("itemsPerPage")
+        val raw: Any? = when {
+            el == null || el.isJsonNull || !el.isJsonPrimitive -> null
+            el.asJsonPrimitive.isBoolean -> null
+            el.asJsonPrimitive.isNumber -> el.asJsonPrimitive.asString
+            el.asJsonPrimitive.isString -> el.asJsonPrimitive.asString
+            else -> null
+        }
+        val sanitized = BillPagination.sanitizeRawItemsPerPage(raw)
+        if (sanitized != null) {
+            settingsObj.addProperty("itemsPerPage", sanitized)
+        } else {
+            settingsObj.remove("itemsPerPage")
+        }
+    }
+    if (settingsObj.has("askItemsPerPageOnExport")) {
+        val el = settingsObj.get("askItemsPerPageOnExport")
+        val raw: Any? = when {
+            el == null || el.isJsonNull || !el.isJsonPrimitive -> null
+            el.asJsonPrimitive.isBoolean -> el.asJsonPrimitive.asBoolean
+            el.asJsonPrimitive.isString -> el.asJsonPrimitive.asString
+            else -> null
+        }
+        val sanitized = BillPagination.sanitizeRawBoolean(raw)
+        if (sanitized != null) {
+            settingsObj.addProperty("askItemsPerPageOnExport", sanitized)
+        } else {
+            settingsObj.remove("askItemsPerPageOnExport")
+        }
+    }
 }

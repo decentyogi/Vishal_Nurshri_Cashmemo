@@ -14,7 +14,12 @@ object BillPagination {
     const val MODERN_DEFAULT_PER_PAGE = 16
 
     const val MIN_ITEMS_PER_PAGE = 5
-    const val MAX_ITEMS_PER_PAGE = 25
+    /**
+     * Legibility-verified upper limit across Classic and Modern A4 outputs:
+     * 5..18 keeps Classic >= 6.9pt and Modern >= 7.9pt at A4 (595x842pt) with full 2-line Hindi/English
+     * descriptions unclipped and without ellipsis (20+ drops Classic below 6.5pt and 22/25 force ellipsis).
+     */
+    const val MAX_ITEMS_PER_PAGE = 18
 
     // Classic bill fixed table frame constants (1800x2546 logical units)
     const val CLASSIC_ROWS_TOP = 694f

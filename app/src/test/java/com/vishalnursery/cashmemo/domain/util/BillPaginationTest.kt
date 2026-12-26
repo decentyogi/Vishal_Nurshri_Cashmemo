@@ -70,16 +70,14 @@ class BillPaginationTest {
             )
         )
 
-        // If increasing within range does not lower page count -> null
-        val maxVal = BillPagination.MAX_ITEMS_PER_PAGE
-        assertNull(
-            BillPagination.suggestFewerPages(
-                itemCount = maxVal + 1,
-                currentPerPage = 18.coerceAtMost(maxVal),
-                layout = BillExportLayout.CLASSIC_NURSERY
-            )?.takeIf { maxVal <= 25 }?.let { null }
+        // 35 items at 15 (3 pages) -> suggests 18 (2 pages: 18 + 17)
+        assertEquals(
+            PageReductionSuggestion(perPage = 18, pageCount = 2),
+            BillPagination.suggestFewerPages(35, 15, BillExportLayout.CLASSIC_NURSERY)
         )
-        // Explicit check: at maxVal=18 or 25, 32 items at 16 cannot go below 2 pages unless max >= 32
+        // 37 items cannot fit in 2 pages within [5..18], so no page reduction is possible
+        assertNull(BillPagination.suggestFewerPages(37, 15, BillExportLayout.CLASSIC_NURSERY))
+        // 32 items at 16 (2 pages) cannot reduce further
         assertNull(BillPagination.suggestFewerPages(32, 16, BillExportLayout.CLASSIC_NURSERY))
     }
 

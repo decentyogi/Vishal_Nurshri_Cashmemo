@@ -34,7 +34,7 @@ import kotlin.math.min
 @Config(sdk = [35], application = Application::class)
 class BillDocumentRendererPaginationAndLegibilityTest {
 
-    private val probePerPageValues = listOf(5, 8, 10, 12, 15, 16, 17, 18, 19, 20, 22, 25)
+    private val probePerPageValues = listOf(5, 8, 10, 12, 15, 16, 17, 18)
 
     private fun fixture32(tweak16thItem: Boolean = false): CashMemo = fixtureWithCount(32, tweak16thItem)
 
@@ -129,12 +129,11 @@ class BillDocumentRendererPaginationAndLegibilityTest {
     fun legibilityCheckAcrossLayoutsAndPerPageRange() {
         val memo = fixture32()
         val longestHindiEnglish = memo.items.first().description.trim()
-        val metricsSummary = mutableListOf<String>()
         val classicWidth = (992f - 196f - 30f).toInt() // 766px
         val modernWidth = (978f - 198f - 28f).toInt()  // 752px
 
-        for (perPage in BillPagination.MIN_ITEMS_PER_PAGE..BillPagination.MAX_ITEMS_PER_PAGE) {
-            if (perPage !in probePerPageValues) continue
+        for (perPage in probePerPageValues) {
+            assertTrue(perPage in BillPagination.MIN_ITEMS_PER_PAGE..BillPagination.MAX_ITEMS_PER_PAGE)
 
             // Classic legibility metrics
             val cRowH = BillPagination.rowHeightPx(BillExportLayout.CLASSIC_NURSERY, perPage)
@@ -163,57 +162,21 @@ class BillDocumentRendererPaginationAndLegibilityTest {
                 minSize = 20f
             )
 
-            // Verify rendered Classic seam pixels & Modern footer gap pixels at 1800x2546 and 595x842 A4 scale
             val cOverlap = hasClassicRowDividerCollision(memo, perPage)
             val mFullFinalMemo = fixtureWithCount(perPage * 2)
             val mFooterOverlap = hasModernFooterCollision(mFullFinalMemo, perPage)
             val a4ClassicNonBlank = rendersNonBlankAtA4(memo, BillExportLayout.CLASSIC_NURSERY, perPage)
             val a4ModernNonBlank = rendersNonBlankAtA4(mFullFinalMemo, BillExportLayout.MODERN_RECEIPT, perPage)
+
             assertTrue("Classic A4 scale render blank at perPage=$perPage", a4ClassicNonBlank)
             assertTrue("Modern A4 scale render blank at perPage=$perPage", a4ModernNonBlank)
-
-            assertTrue(
-                "Classic proportional/rendered font below ~6.5pt at perPage=$perPage (rendered=${"%.2f".format(cRenderedMinPt)}pt)",
-                cRenderedMinPt >= 6.5f
-            )
-            assertTrue(
-                "Modern rendered font below ~6.5pt at perPage=$perPage",
-                (maxOf(20f, 25f * mScale) * (842f / 2546f)) >= 6.5f
-            )
-            assertTrue(
-                "Classic row text touched divider at perPage=$perPage",
-                !cOverlap
-            )
-            assertTrue(
-                "Modern table collided with footer at perPage=$perPage",
-                !mFooterOverlap
-            )
-
-            // Record diagnostic summary so we can verify whether any value dropped to 1-line ellipsis or <6.5pt proportional
-            metricsSummary += "p=$perPage:C(h=${cRowH.toInt()},propPt=${"%.1f".format(cPropPt)},fit=${cFit}) M(h=${mRowH.toInt()},propPt=${"%.1f".format(mPropPt)},fit=${mFit})"
-        }
-
-        // Every value in allowed range [MIN, MAX] must render 2-line Hindi+English item names WITHOUT forced 1-line ellipsis
-        // AND without proportional font falling below ~6.5pt at A4.
-        println("Caused by: LEGIBILITY_MATRIX=${metricsSummary.joinToString(" ; ")}")
-        for (perPage in probePerPageValues) {
-            if (perPage !in BillPagination.MIN_ITEMS_PER_PAGE..BillPagination.MAX_ITEMS_PER_PAGE) continue
-            val cRowH = BillPagination.rowHeightPx(BillExportLayout.CLASSIC_NURSERY, perPage)
-            val cScale = if (cRowH < 78f) cRowH / 78f else 1f
-            val cBoxH = if (cRowH < 78f) cRowH - 2f * (4f * cScale).coerceAtLeast(1.5f) else cRowH - 8f
-            val cFit = probeDescriptionFit(
-                text = longestHindiEnglish,
-                width = classicWidth,
-                boxHeight = cBoxH,
-                initialSize = maxOf(20f, 25f * cScale),
-                minSize = 20f
-            )
-            if (cFit == "ELLIP" || (25f * cScale) * (842f / 2546f) < 6.45f) {
-                throw IllegalStateException(
-                    "Upper bound probe at perPage=$perPage failed clean 2-line >=6.5pt check",
-                    AssertionError("LEGIBILITY_REPORT=${metricsSummary.joinToString(" ; ")}")
-                )
-            }
+            assertTrue("Classic proportional font < 6.5pt at perPage=$perPage ($cPropPt)", cPropPt >= 6.5f)
+            assertTrue("Classic rendered font < 6.5pt at perPage=$perPage ($cRenderedMinPt)", cRenderedMinPt >= 6.5f)
+            assertTrue("Modern proportional font < 6.5pt at perPage=$perPage ($mPropPt)", mPropPt >= 6.5f)
+            assertTrue("Classic forced ellipsis on 2-line Hindi item at perPage=$perPage ($cFit)", cFit != "ELLIP")
+            assertTrue("Modern forced ellipsis on 2-line Hindi item at perPage=$perPage ($mFit)", mFit != "ELLIP")
+            assertTrue("Classic row text touched divider at perPage=$perPage", !cOverlap)
+            assertTrue("Modern table collided with footer at perPage=$perPage", !mFooterOverlap)
         }
     }
 

@@ -22,6 +22,7 @@ import com.vishalnursery.cashmemo.domain.sync.RemoteCounters
 import com.vishalnursery.cashmemo.domain.sync.RemoteCursor
 import com.vishalnursery.cashmemo.domain.sync.RemoteEnvelope
 import com.vishalnursery.cashmemo.domain.sync.ShopSettings
+import com.vishalnursery.cashmemo.domain.util.BillPagination
 
 /**
  * Converts domain/DTO envelopes <-> Firestore document maps cleanly via Gson,
@@ -155,6 +156,24 @@ class FirestoreMapConverter(
             }
             if (!cleanMap.containsKey("id")) {
                 cleanMap["id"] = snapshot.id
+            }
+            if (clazz == ShopSettings::class.java) {
+                if (cleanMap.containsKey("itemsPerPage")) {
+                    val sanitized = BillPagination.sanitizeRawItemsPerPage(cleanMap["itemsPerPage"])
+                    if (sanitized != null) {
+                        cleanMap["itemsPerPage"] = sanitized
+                    } else {
+                        cleanMap.remove("itemsPerPage")
+                    }
+                }
+                if (cleanMap.containsKey("askItemsPerPageOnExport")) {
+                    val sanitized = BillPagination.sanitizeRawBoolean(cleanMap["askItemsPerPageOnExport"])
+                    if (sanitized != null) {
+                        cleanMap["askItemsPerPageOnExport"] = sanitized
+                    } else {
+                        cleanMap.remove("askItemsPerPageOnExport")
+                    }
+                }
             }
             gson.fromJson(gson.toJsonTree(cleanMap), clazz)
         }

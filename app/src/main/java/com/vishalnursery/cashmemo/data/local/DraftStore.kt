@@ -288,6 +288,8 @@ data class SettingsFormDraft(
     val geminiModel: String = "gemini-3.5-flash",
     val translationModeName: String = TranslationMode.ENGLISH_WITH_HINDI.name,
     val billExportLayoutName: String = BillExportLayout.CLASSIC_NURSERY.name,
+    val itemsPerPage: Int? = null,
+    val askItemsPerPageOnExport: Boolean? = null,
     val scanEngineName: String = ScanEngine.GEMINI.name,
     val rateNameStyleName: String = RateNameStyle.ROMAN_WITH_HINDI.name,
     val savedAtMs: Long = 0L
@@ -317,6 +319,8 @@ data class SettingsFormDraft(
         geminiModel = geminiModel,
         translationMode = TranslationMode.entries.firstOrNull { it.name == translationModeName } ?: base.translationMode,
         billExportLayout = BillExportLayout.entries.firstOrNull { it.name == billExportLayoutName } ?: base.billExportLayout,
+        itemsPerPage = itemsPerPage?.let { com.vishalnursery.cashmemo.domain.util.BillPagination.clamp(it) },
+        askItemsPerPageOnExport = askItemsPerPageOnExport ?: base.askItemsPerPageOnExport,
         scanEngine = ScanEngine.entries.firstOrNull { it.name == scanEngineName } ?: base.scanEngine,
         rateNameStyle = RateNameStyle.entries.firstOrNull { it.name == rateNameStyleName } ?: base.rateNameStyle
     )
@@ -351,6 +355,8 @@ data class SettingsFormDraft(
             geminiModel = s.geminiModel,
             translationModeName = s.translationMode.name,
             billExportLayoutName = s.billExportLayout.name,
+            itemsPerPage = s.itemsPerPage,
+            askItemsPerPageOnExport = s.askItemsPerPageOnExport,
             scanEngineName = s.scanEngine.name,
             rateNameStyleName = s.rateNameStyle.name,
             savedAtMs = savedAtMs

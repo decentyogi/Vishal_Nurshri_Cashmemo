@@ -233,7 +233,9 @@ data class ShopSettings(
     val upiVpa: String = "",
     val upiDefaultNote: String = "",
     val signerName: String = "VISHAL NURSERY",
-    val termsNote: String = "Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks"
+    val termsNote: String = "Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks",
+    val itemsPerPage: Int? = null,
+    val askItemsPerPageOnExport: Boolean? = null
 ) {
     fun mergeInto(local: BusinessSettings): BusinessSettings = local.copy(
         shopNameHindi = shopNameHindi.ifBlank { local.shopNameHindi },
@@ -252,7 +254,9 @@ data class ShopSettings(
         upiVpa = upiVpa,
         upiDefaultNote = upiDefaultNote,
         signerName = signerName.ifBlank { local.signerName },
-        termsNote = termsNote.ifBlank { local.termsNote }
+        termsNote = termsNote.ifBlank { local.termsNote },
+        itemsPerPage = itemsPerPage?.let { com.vishalnursery.cashmemo.domain.util.BillPagination.clamp(it) },
+        askItemsPerPageOnExport = askItemsPerPageOnExport ?: local.askItemsPerPageOnExport
     )
 }
 
@@ -273,7 +277,9 @@ fun BusinessSettings.toShopSettings(): ShopSettings = ShopSettings(
     upiVpa = upiVpa,
     upiDefaultNote = upiDefaultNote,
     signerName = signerName,
-    termsNote = termsNote
+    termsNote = termsNote,
+    itemsPerPage = itemsPerPage?.let { com.vishalnursery.cashmemo.domain.util.BillPagination.clamp(it) },
+    askItemsPerPageOnExport = askItemsPerPageOnExport
 )
 
 interface CentralSyncHooks {

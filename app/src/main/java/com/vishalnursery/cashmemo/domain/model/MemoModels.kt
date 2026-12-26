@@ -190,6 +190,8 @@ data class BusinessSettings(
     val geminiModel: String = "gemini-3.5-flash",
     val translationMode: TranslationMode = TranslationMode.ENGLISH_WITH_HINDI,
     val billExportLayout: BillExportLayout = BillExportLayout.CLASSIC_NURSERY,
+    val itemsPerPage: Int? = null,
+    val askItemsPerPageOnExport: Boolean = true,
     val scanEngine: ScanEngine = ScanEngine.GEMINI,
     val rateNameStyle: RateNameStyle = RateNameStyle.ROMAN_WITH_HINDI
 )
@@ -209,7 +211,8 @@ fun BusinessSettings.normalized(): BusinessSettings {
         termsNote = termsNote.ifBlank { defaults.termsNote },
         serverBaseUrl = serverBaseUrl.trim(),
         geminiApiKey = geminiApiKey.trim(),
-        geminiModel = geminiModel.trim().ifBlank { defaults.geminiModel }
+        geminiModel = geminiModel.trim().ifBlank { defaults.geminiModel },
+        itemsPerPage = itemsPerPage?.let { com.vishalnursery.cashmemo.domain.util.BillPagination.clamp(it) }
     )
 }
 

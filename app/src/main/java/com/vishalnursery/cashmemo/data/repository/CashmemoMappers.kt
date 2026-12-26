@@ -305,7 +305,9 @@ fun BusinessSettings.toDto(): SettingsDto = SettingsDto(
     upiVpa = upiVpa,
     upiDefaultNote = upiDefaultNote,
     signerName = signerName,
-    termsNote = termsNote
+    termsNote = termsNote,
+    itemsPerPage = itemsPerPage?.let { com.vishalnursery.cashmemo.domain.util.BillPagination.clamp(it) },
+    askItemsPerPageOnExport = askItemsPerPageOnExport
 )
 
 fun SettingsDto.mergeInto(current: BusinessSettings): BusinessSettings = current.copy(
@@ -327,7 +329,9 @@ fun SettingsDto.mergeInto(current: BusinessSettings): BusinessSettings = current
     upiVpa = upiVpa.ifBlank { current.upiVpa },
     upiDefaultNote = upiDefaultNote.ifBlank { current.upiDefaultNote },
     signerName = signerName.ifBlank { current.signerName },
-    termsNote = termsNote.ifBlank { current.termsNote }
+    termsNote = termsNote.ifBlank { current.termsNote },
+    itemsPerPage = itemsPerPage?.let { com.vishalnursery.cashmemo.domain.util.BillPagination.clamp(it) },
+    askItemsPerPageOnExport = askItemsPerPageOnExport ?: current.askItemsPerPageOnExport
 )
 
 fun PaymentAllocationEntity.toDomain(): PaymentAllocation = PaymentAllocation(
